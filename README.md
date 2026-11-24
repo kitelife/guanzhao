@@ -1,0 +1,66 @@
+# 观照 · 代码辅助阅读工具
+
+针对**项目 / 文件 / 类 / 函数 / 代码块**向大模型提问的桌面应用。
+设计文档见 [`docs/代码辅助阅读工具-设计文档.md`](docs/代码辅助阅读工具-设计文档.md)。
+
+## 技术栈
+
+- **Electron 45 + TypeScript + React 19**（electron-vite 6 / Vite 8）
+- **Monaco Editor**：只读代码视图（高亮/折叠/minimap）
+- **tree-sitter（web-tree-sitter 0.25.10 + tree-sitter-wasms）**：多语言符号提取、大纲、作用域定位
+- **[Pi](https://github.com/earendil-works/pi)**（`@earendil-works/pi-coding-agent`）：agent/chat 底座
+  （统一多 Provider LLM API、agent loop、会话持久化，经 `RpcClient` 以 RPC 子进程集成）
+
+## 目录结构
+
+```
+apps/desktop/          Electron 应用（main / preload / renderer）
+packages/protocol/     共享领域类型与 IPC 契约（zod）
+packages/lang-registry/ 语言注册表（附录 A 的代码化，新增语言 = 加一条数据）
+packages/treesitter/   统一符号提取（跨语言）
+packages/shared/       工具函数（token 估算 / 截断 / id）
+docs/                  设计文档
+```
+
+## 开发
+
+要求 Node ≥ 22.19。
+
+```bash
+pnpm install          # Electron 二进制可选：ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install
+pnpm dev              # 启动开发模式
+pnpm typecheck        # 全仓类型检查
+pnpm build            # 构建
+pnpm test             # 测试（tree-sitter 冒烟）
+```
+
+### 对话能力（Pi）
+
+提问走 Pi agent：首次使用需安装并配置 Pi（`pi` CLI 会被 `@earendil-works/pi-coding-agent` 一并提供，
+但 provider 凭证需自行配置）：
+
+```bash
+curl -fsSL https://pi.dev/install.sh | sh   # 或使用包内 CLI
+pi  # 在任意目录运行 /login 连接订阅或 API key
+```
+
+未配置 provider 时提问会返回错误提示，阅读/大纲/高亮功能不受影响。
+
+## 已实现（M1）
+
+- 打开项目目录、文件树（.gitignore / 内置忽略规则过滤）
+- Monaco 只读代码视图（多语言高亮）
+- tree-sitter 结构大纲（类/接口/结构体/枚举/函数/方法，含嵌套）
+- 作用域提问：自动（选区 → 代码块 / 光标 → 函数 / 否则 → 文件）/ 当前文件 / 整个项目
+- Pi 集成：RPC 子进程（`RpcClient`）、流式回答、工具执行展示、`[path:start-end]` 引用点击跳转
+- ContextBuilder：作用域上下文组装 + token 预算截断（显式标注省略）
+
+## 规划中（M2+）
+
+LSP 管理器（悬停/跳转/引用/诊断）、MCP 只读工具接入 Pi agent loop（search_code / get_symbols /
+read_scope）、语义索引（FTS5 + 向量 + Repo Map）、会话索引（SQLite）、pi 提示模板。
+
+## 版本约束备忘
+
+- `web-tree-sitter` 锁定 **0.25.10**：`tree-sitter-wasms` 0.1.13 的 grammar ABI 与 0.26+ 的
+  dylink 格式不兼容（`Language.load` 抛空错误）；升级 grammar 来源前不要动这个版本。

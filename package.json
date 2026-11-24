@@ -1,0 +1,23 @@
+{
+  "name": "guanzhao",
+  "version": "0.1.0",
+  "private": true,
+  "description": "代码辅助阅读工具 — 针对项目/文件/类/函数/代码块向大模型提问的桌面应用",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @guanzhao/desktop dev",
+    "build": "pnpm -r --filter './packages/*' build && pnpm --filter @guanzhao/desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  },
+  "packageManager": "pnpm@10.34.9"
+}

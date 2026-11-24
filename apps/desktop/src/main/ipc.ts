@@ -1,0 +1,40 @@
+/**
+ * IPC 注册 —— 所有跨进程调用的唯一入口（channel 常量来自 protocol）。
+ */
+import { BrowserWindow, ipcMain } from "electron";
+import { IPC, type AskRequest, type Position } from "@guanzhao/protocol";
+import { TreeSitterService } from "@guanzhao/treesitter";
+import type { ChatService } from "./chat";
+import type { WorkspaceService } from "./workspace";
+
+export function registerIpc(workspace: WorkspaceService, chat: ChatService): void {
+  ipcMain.handle(IPC.workspaceOpen, async (_e, dir?: string) => workspace.open(dir));
+  ipcMain.handle(IPC.workspaceTree, async (_e, relPath: string) => workspace.getTree(relPath, 1));
+  ipcMain.handle(IPC.workspaceReadFile, async (_e, relPath: string) => workspace.readFile(relPath));
+
+  ipcMain.handle(IPC.outlineSymbols, async (_e, relPath: string) => {
+    const doc = await workspace.readFile(relPath);
+    const version = await workspace.fileVersion(relPath);
+    return TreeSitterService.getSymbols(relPath, doc.text, version);
+  });
+
+  ipcMain.handle(IPC.outlineSymbolAt, async (_e, relPath: string, position: Position) => {
+    const doc = await workspace.readFile(relPath);
+    const version = await workspace.fileVersion(relPath);
+    return TreeSitterService.symbolAtPosition(relPath, doc.text, version, position);
+  });
+
+  ipcMain.handle(IPC.chatAsk, async (_e, req: AskRequest) => chat.ask(req));
+  ipcMain.handle(IPC.chatSteer, async (_e, sessionId: string, message: string) =>
+    chat.steer(sessionId, message),
+  );
+  ipcMain.handle(IPC.chatAbort, async (_e, sessionId: string) => chat.abort(sessionId));
+  ipcMain.handle(IPC.chatListSessions, async () => chat.listSessions());
+
+  // 流事件广播到所有窗口（M1 单窗口）
+  chat.onEvent((event) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(IPC.chatEvent, event);
+    }
+  });
+}

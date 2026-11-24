@@ -1,0 +1,13 @@
+{
+  "name": "@guanzhao/lang-registry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "echo 'lang-registry: source-only package'",
+    "test": "echo 'no tests yet'"
+  }
+}

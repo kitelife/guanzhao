@@ -1,0 +1,38 @@
+{
+  "name": "@guanzhao/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "代码辅助阅读工具 Electron 桌面应用",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "echo 'no tests yet'"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.6.0",
+    "@guanzhao/lang-registry": "workspace:*",
+    "@guanzhao/protocol": "workspace:*",
+    "@guanzhao/shared": "workspace:*",
+    "@guanzhao/treesitter": "workspace:*",
+    "ignore": "^7.0.16",
+    "monaco-editor": "^0.58.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "web-tree-sitter": "^0.25.10",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.4.1",
+    "electron-vite": "^6.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.3.8"
+  }
+}
