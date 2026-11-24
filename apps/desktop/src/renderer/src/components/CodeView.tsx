@@ -9,8 +9,79 @@ import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
-import { languageByPath } from "@guanzhao/lang-registry";
+import { languageByPath, LANGUAGES } from "@guanzhao/lang-registry";
 import { useApp } from "../stores";
+
+/** 相对路径（model.uri 会加前导斜杠） */
+function relPathOf(model: monaco.editor.ITextModel): string {
+  return model.uri.path.replace(/^\//, "");
+}
+
+let lspProvidersRegistered = false;
+function registerLspProviders(): void {
+  if (lspProvidersRegistered) return;
+  lspProvidersRegistered = true;
+
+  const monacoIds = [...new Set(LANGUAGES.filter((l) => l.lsp).map((l) => l.monacoId))];
+  for (const monacoId of monacoIds) {
+    monaco.languages.registerHoverProvider(monacoId, {
+      provideHover: async (model, position) => {
+        const h = await window.guanzhao.lsp.hover(relPathOf(model), {
+          line: position.lineNumber - 1,
+          column: position.column - 1,
+        });
+        if (!h || !h.contents.trim()) return null;
+        return {
+          contents: [{ value: h.contents }],
+          range: h.range
+            ? new monaco.Range(
+                h.range.start.line + 1,
+                h.range.start.column + 1,
+                h.range.end.line + 1,
+                h.range.end.column + 1,
+              )
+            : undefined,
+        };
+      },
+    });
+
+    monaco.languages.registerDefinitionProvider(monacoId, {
+      provideDefinition: async (model, position) => {
+        const defs = await window.guanzhao.lsp.definition(relPathOf(model), {
+          line: position.lineNumber - 1,
+          column: position.column - 1,
+        });
+        return defs.map((d) => ({
+          uri: monaco.Uri.file(d.path),
+          range: new monaco.Range(
+            d.range.start.line + 1,
+            d.range.start.column + 1,
+            d.range.end.line + 1,
+            d.range.end.column + 1,
+          ),
+        }));
+      },
+    });
+
+    monaco.languages.registerReferenceProvider(monacoId, {
+      provideReferences: async (model, position) => {
+        const refs = await window.guanzhao.lsp.references(relPathOf(model), {
+          line: position.lineNumber - 1,
+          column: position.column - 1,
+        });
+        return refs.map((r) => ({
+          uri: monaco.Uri.file(r.path),
+          range: new monaco.Range(
+            r.range.start.line + 1,
+            r.range.start.column + 1,
+            r.range.end.line + 1,
+            r.range.end.column + 1,
+          ),
+        }));
+      },
+    });
+  }
+}
 
 self.MonacoEnvironment = {
   getWorker(_id: string, label: string) {
@@ -43,6 +114,7 @@ export function CodeView() {
 
   useEffect(() => {
     if (!host.current) return;
+    registerLspProviders();
     const ed = monaco.editor.create(host.current, {
       readOnly: true,
       minimap: { enabled: true },

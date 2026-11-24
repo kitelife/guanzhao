@@ -5,10 +5,23 @@ import { BrowserWindow, ipcMain } from "electron";
 import { IPC, type AskRequest, type Position } from "@guanzhao/protocol";
 import { TreeSitterService } from "@guanzhao/treesitter";
 import type { ChatService } from "./chat";
+import type { IndexRuntime } from "./indexing";
+import type { LspManager } from "./lsp/manager";
 import type { WorkspaceService } from "./workspace";
 
-export function registerIpc(workspace: WorkspaceService, chat: ChatService): void {
-  ipcMain.handle(IPC.workspaceOpen, async (_e, dir?: string) => workspace.open(dir));
+export function registerIpc(
+  workspace: WorkspaceService,
+  chat: ChatService,
+  lsp: LspManager,
+  indexing: IndexRuntime,
+  onOpened: (rootPath: string) => void,
+): void {
+  ipcMain.handle(IPC.workspaceOpen, async (_e, dir?: string) => {
+    const result = await workspace.open(dir);
+    await lsp.attachRoot(result.rootPath);
+    onOpened(result.rootPath);
+    return result;
+  });
   ipcMain.handle(IPC.workspaceTree, async (_e, relPath: string) => workspace.getTree(relPath, 1));
   ipcMain.handle(IPC.workspaceReadFile, async (_e, relPath: string) => workspace.readFile(relPath));
 
@@ -30,6 +43,25 @@ export function registerIpc(workspace: WorkspaceService, chat: ChatService): voi
   );
   ipcMain.handle(IPC.chatAbort, async (_e, sessionId: string) => chat.abort(sessionId));
   ipcMain.handle(IPC.chatListSessions, async () => chat.listSessions());
+
+  ipcMain.handle(IPC.lspHover, async (_e, relPath: string, position: Position) => {
+    const doc = await workspace.readFile(relPath);
+    return lsp.hover(relPath, doc.text, position);
+  });
+  ipcMain.handle(IPC.lspDefinition, async (_e, relPath: string, position: Position) => {
+    const doc = await workspace.readFile(relPath);
+    return lsp.definition(relPath, doc.text, position);
+  });
+  ipcMain.handle(IPC.lspReferences, async (_e, relPath: string, position: Position) => {
+    const doc = await workspace.readFile(relPath);
+    return lsp.references(relPath, doc.text, position);
+  });
+
+  ipcMain.handle(IPC.indexStatus, async () => {
+    const index = indexing.index;
+    if (!index) return { files: 0, symbols: 0, chunks: 0, building: indexing.isBuilding };
+    return { ...index.stats(), building: indexing.isBuilding };
+  });
 
   // 流事件广播到所有窗口（M1 单窗口）
   chat.onEvent((event) => {

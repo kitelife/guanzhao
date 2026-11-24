@@ -65,6 +65,46 @@ export interface SymbolNode {
   language: string;
 }
 
+// ---------------------------------------------------------------- 索引（M2）
+
+export interface IndexStats {
+  files: number;
+  symbols: number;
+  chunks: number;
+  building: boolean;
+}
+
+export interface IndexProgressEvent {
+  done: number;
+  total: number;
+  current: string;
+  skipped: number;
+}
+
+export interface IndexApi {
+  status(): Promise<IndexStats>;
+  onProgress(cb: (p: IndexProgressEvent) => void): () => void;
+}
+
+// ---------------------------------------------------------------- LSP（M2）
+
+export interface HoverInfo {
+  /** markdown / plaintext 拼接内容 */
+  contents: string;
+  range?: Range;
+}
+
+export interface LocationRef {
+  path: string;
+  range: Range;
+}
+
+export interface LspApi {
+  hover(relPath: string, position: Position): Promise<HoverInfo | null>;
+  definition(relPath: string, position: Position): Promise<LocationRef[]>;
+  references(relPath: string, position: Position): Promise<LocationRef[]>;
+}
+
 // ---------------------------------------------------------------- 提问作用域
 
 export const AskScopeSchema = z.discriminatedUnion("type", [
@@ -135,6 +175,8 @@ export interface GuanzhaoAPI {
   workspace: WorkspaceApi;
   outline: OutlineApi;
   chat: ChatApi;
+  lsp: LspApi;
+  index: IndexApi;
 }
 
 export const IPC = {
@@ -148,4 +190,9 @@ export const IPC = {
   chatAbort: "chat:abort",
   chatListSessions: "chat:listSessions",
   chatEvent: "chat:event",
+  lspHover: "lsp:hover",
+  lspDefinition: "lsp:definition",
+  lspReferences: "lsp:references",
+  indexStatus: "index:status",
+  indexProgress: "index:progress",
 } as const;

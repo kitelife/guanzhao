@@ -46,7 +46,7 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
 
 未配置 provider 时提问会返回错误提示，阅读/大纲/高亮功能不受影响。
 
-## 已实现（M1）
+## 已实现（M1 + M2）
 
 - 打开项目目录、文件树（.gitignore / 内置忽略规则过滤）
 - Monaco 只读代码视图（多语言高亮）
@@ -54,13 +54,23 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
 - 作用域提问：自动（选区 → 代码块 / 光标 → 函数 / 否则 → 文件）/ 当前文件 / 整个项目
 - Pi 集成：RPC 子进程（`RpcClient`）、流式回答、工具执行展示、`[path:start-end]` 引用点击跳转
 - ContextBuilder：作用域上下文组装 + token 预算截断（显式标注省略）
+- **LSP 管理器**（vscode-jsonrpc）：悬停、定义跳转（Ctrl+Click）、查找引用；TS/Python/Rust/Go
+  等注册语言自动对接对应 language server（PATH 检测，缺失静默降级 tree-sitter 路径）
+- **语义索引**（`node:sqlite` + FTS5）：符号表 + 代码块 + BM25/符号名混合检索，打开项目后台构建、
+  mtime 增量更新
+- **Repo Map**：符号引用图 + 查询聚焦排序的项目签名级摘要，支撑项目级提问
+- **MCP 只读工具桥**：`search_code` / `get_symbols` / `read_scope` / `project_info`
+  以 stdio MCP server 注册进 pi（`~/.pi/agent/mcp.json`），agent 可主动检索与精读代码
 
-## 规划中（M2+）
+## 规划中（M3+）
 
-LSP 管理器（悬停/跳转/引用/诊断）、MCP 只读工具接入 Pi agent loop（search_code / get_symbols /
-read_scope）、语义索引（FTS5 + 向量 + Repo Map）、会话索引（SQLite）、pi 提示模板。
+诊断（LSP diagnostics）、会话索引（SQLite）、pi 提示模板迁移、language server 安装引导、
+向量检索增强（当前为 FTS5 + 符号名混合）、设置页。
 
 ## 版本约束备忘
 
 - `web-tree-sitter` 锁定 **0.25.10**：`tree-sitter-wasms` 0.1.13 的 grammar ABI 与 0.26+ 的
   dylink 格式不兼容（`Language.load` 抛空错误）；升级 grammar 来源前不要动这个版本。
+- `node:sqlite`（Node ≥ 22.13 内置，含 FTS5）为索引存储；Electron 45 内嵌 Node 满足。
+- LSP 集成测试用 npm 安装的 `typescript-language-server` 与 `pyright`（devDependencies），
+  真实进程端到端验证 hover/definition/references。

@@ -5,9 +5,12 @@ import { app, BrowserWindow, shell } from "electron";
 import path from "node:path";
 import { ChatService } from "./chat";
 import { ContextBuilder } from "./context-builder";
+import { IndexRuntime } from "./indexing";
 import { registerIpc } from "./ipc";
+import { LspManager } from "./lsp/manager";
 import { PiBridge } from "./pi-bridge";
 import { WorkspaceService } from "./workspace";
+import { IPC } from "@guanzhao/protocol";
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -33,15 +36,34 @@ function createWindow(): BrowserWindow {
 }
 
 app.whenReady().then(() => {
+  const userData = app.getPath("userData");
   const workspace = new WorkspaceService();
   const contextBuilder = new ContextBuilder(workspace);
+  const indexing = new IndexRuntime();
   const piBridge = new PiBridge({
-    sessionDir: path.join(app.getPath("userData"), "pi-sessions"),
+    sessionDir: path.join(userData, "pi-sessions"),
   });
   const win = createWindow();
+  const lsp = new LspManager({ rootPath: "" });
   // 流事件转发由 registerIpc 统一广播到窗口，这里 forward 置空避免重复
   const chat = new ChatService(contextBuilder, piBridge, () => {});
-  registerIpc(workspace, chat);
+
+  // 打开工作区 → 后台建索引 → 注入 ContextBuilder / PiBridge MCP 配置
+  const onOpened = (rootPath: string) => {
+    void indexing
+      .attach(workspace, userData, (p) => {
+        win.webContents.send(IPC.indexProgress, p);
+      })
+      .then(() => {
+        contextBuilder.attachIndex(indexing.index);
+        piBridge.configureMcp({
+          serverScript: path.join(import.meta.dirname, "../mcp-server.mjs"),
+          indexDb: indexing.dbPath,
+          workspaceRoot: rootPath,
+        });
+      });
+  };
+  registerIpc(workspace, chat, lsp, indexing, onOpened);
 
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL);

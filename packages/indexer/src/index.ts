@@ -1,0 +1,10 @@
+export { openDb, SCHEMA, type Db } from "./db";
+export {
+  IndexService,
+  type IndexFileMeta,
+  type IndexFileSource,
+  type IndexProgress,
+  type SearchHit,
+} from "./index-service";
+export { buildRepoMap, type RepoMapOptions } from "./repo-map";
+export { searchHybrid, symbolsInFile, allTopSymbols, snippetOf, tokenizeQuery } from "./queries";

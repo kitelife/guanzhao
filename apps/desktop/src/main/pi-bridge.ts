@@ -3,6 +3,9 @@
  * 本模块是应用内唯一接触 Pi API 的地方（隔离上游变更）。
  */
 import { RpcClient } from "@earendil-works/pi-coding-agent";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { ChatStreamEvent } from "@guanzhao/protocol";
 
 /** 与 Pi 会话事件结构解耦的最小事件面（只取用到的字段） */
@@ -21,6 +24,43 @@ export interface PiBridgeOptions {
   sessionDir: string;
   provider?: string;
   model?: string;
+  /** MCP 只读工具桥（设计文档 5.7）：注册 guanzhao-code server 到 pi 的 mcp.json */
+  mcp?: {
+    /** 打包后的 MCP server 入口（out/mcp-server.mjs） */
+    serverScript: string;
+    indexDb: string;
+    workspaceRoot: string;
+  };
+}
+
+/**
+ * 合并写入 pi 用户级 MCP 配置（~/.pi/agent/mcp.json），与其他 MCP 客户端同惯例。
+ * 幂等：同名 entry 原地更新，不破坏其他 server 配置。
+ */
+export function ensureMcpEntry(opts: NonNullable<PiBridgeOptions["mcp"]>): void {
+  const dir = path.join(os.homedir(), ".pi", "agent");
+  const file = path.join(dir, "mcp.json");
+  let config: { mcpServers?: Record<string, unknown> } = {};
+  try {
+    config = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    /* 文件不存在或损坏时重建 */
+  }
+  config.mcpServers = {
+    ...(config.mcpServers ?? {}),
+    "guanzhao-code": {
+      command: process.execPath,
+      args: [opts.serverScript],
+      env: {
+        GUANZHAO_INDEX_DB: opts.indexDb,
+        GUANZHAO_WORKSPACE: opts.workspaceRoot,
+      },
+      description:
+        "当前代码库的只读代码工具：search_code 混合检索、get_symbols 文件符号大纲、read_scope 按行精读、project_info 索引状态",
+    },
+  };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(config, null, 2));
 }
 
 export class PiBridge {
@@ -61,8 +101,20 @@ export class PiBridge {
     for (const l of this.listeners) l(e);
   }
 
+  /** 工作区就绪后配置 MCP 工具桥（index db 路径确定后调用） */
+  configureMcp(opts: NonNullable<PiBridgeOptions["mcp"]>): void {
+    this.opts = { ...this.opts, mcp: opts };
+  }
+
   async start(): Promise<void> {
     if (this.disposed) throw new Error("PiBridge 已销毁");
+    if (this.opts.mcp) {
+      try {
+        ensureMcpEntry(this.opts.mcp);
+      } catch {
+        /* mcp.json 写失败不阻塞对话，工具降级为不可用 */
+      }
+    }
     const client = new RpcClient({
       cliPath: this.opts.cliPath,
       cwd: process.cwd(),

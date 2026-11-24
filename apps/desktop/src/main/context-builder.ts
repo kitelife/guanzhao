@@ -5,6 +5,7 @@
 import type { AskScope, SymbolNode, TextDocument } from "@guanzhao/protocol";
 import { estimateTokens, truncateToBudget } from "@guanzhao/shared";
 import { TreeSitterService } from "@guanzhao/treesitter";
+import { buildRepoMap, type IndexService } from "@guanzhao/indexer";
 import type { WorkspaceService } from "./workspace";
 
 /** 回答空间预留后，上下文总预算（按模型窗口动态化的简化版） */
@@ -24,15 +25,22 @@ export interface BuiltContext {
 }
 
 export class ContextBuilder {
+  private index: IndexService | null = null;
+
   constructor(private workspace: WorkspaceService) {}
+
+  /** 索引就绪后注入（可为 null：降级为纯 tree-sitter 路径） */
+  attachIndex(index: IndexService | null): void {
+    this.index = index;
+  }
 
   async build(scope: AskScope, question: string): Promise<BuiltContext> {
     // M1 以内联方式携带回答规范；M2 迁移为 pi 提示模板（设计文档 5.7）
     const parts: string[] = [`## 回答规范（请严格遵守）\n\n${SYSTEM_PROMPT}`];
     if (scope.type === "project") {
-      parts.push(...(await this.projectContext()));
+      parts.push(...(await this.projectContext(question)));
     } else {
-      parts.push(...(await this.scopedContext(scope)));
+      parts.push(...(await this.scopedContext(scope, question)));
     }
     parts.push(`## 用户问题\n\n${question}`);
     const body = parts.join("\n\n");
@@ -42,7 +50,10 @@ export class ContextBuilder {
     };
   }
 
-  private async scopedContext(scope: Exclude<AskScope, { type: "project" }>): Promise<string[]> {
+  private async scopedContext(
+    scope: Exclude<AskScope, { type: "project" }>,
+    question: string,
+  ): Promise<string[]> {
     const doc = await this.workspace.readFile(scope.path);
     const version = await this.workspace.fileVersion(scope.path);
     const out: string[] = [];
@@ -96,18 +107,46 @@ export class ContextBuilder {
         if (siblings) out.push(`## 同类其他方法（仅签名）\n\n${siblings}`);
       }
     }
+    // 混合检索补充其他文件的相关片段（目标文件之外）
+    if (this.index) {
+      const hits = this.index.search(question, 3).filter((h) => h.path !== scope.path);
+      if (hits.length > 0) {
+        const snippets = hits
+          .map(
+            (h) =>
+              `### [${h.path}:${h.startLine + 1}-${h.endLine + 1}]${h.name ? ` ${h.name}` : ""}\n\`\`\`\n${h.snippet}\n\`\`\``,
+          )
+          .join("\n\n");
+        out.push(`## 问题相关的其他代码片段（混合检索）\n\n${snippets}`);
+      }
+    }
     return this.budgeted(out);
   }
 
-  /** 项目级：M1 提供文件树摘要，Repo Map + 检索为 M2（设计文档 5.5） */
-  private async projectContext(): Promise<string[]> {
+  /** 项目级：Repo Map + 混合检索（设计文档 5.5/5.6；无索引时降级为文件树摘要） */
+  private async projectContext(question: string): Promise<string[]> {
+    if (this.index) {
+      const out: string[] = [];
+      out.push("```text\n" + buildRepoMap(this.index, { budget: 4000, focusQuery: question }) + "\n```");
+      const hits = this.index.search(question, 5);
+      if (hits.length > 0) {
+        const snippets = hits
+          .map(
+            (h) =>
+              `### [${h.path}:${h.startLine + 1}-${h.endLine + 1}]${h.name ? ` ${h.name}` : ""}\n\`\`\`\n${h.snippet}\n\`\`\``,
+          )
+          .join("\n\n");
+        out.push(`## 与问题相关的代码片段（混合检索）\n\n${snippets}`);
+      }
+      return this.budgeted(out);
+    }
     const files = await this.collectFiles(".", 0, 400);
     return [
       "## 项目结构（文件列表摘要）",
       "```",
       files.join("\n"),
       "```",
-      "> 项目级语义检索（Repo Map / 混合检索）将在 M2 提供，当前建议从文件/函数级提问开始。",
+      "> 索引尚未就绪，暂无 Repo Map 与语义检索结果。",
     ];
   }
 

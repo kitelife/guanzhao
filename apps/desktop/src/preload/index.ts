@@ -2,7 +2,12 @@
  * preload —— contextBridge 白名单 API（contextIsolation + sandbox 下运行）。
  */
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC, type ChatStreamEvent, type GuanzhaoAPI } from "@guanzhao/protocol";
+import {
+  IPC,
+  type ChatStreamEvent,
+  type GuanzhaoAPI,
+  type IndexProgressEvent,
+} from "@guanzhao/protocol";
 
 const api: GuanzhaoAPI = {
   workspace: {
@@ -23,6 +28,19 @@ const api: GuanzhaoAPI = {
       const listener = (_event: Electron.IpcRendererEvent, e: ChatStreamEvent) => cb(e);
       ipcRenderer.on(IPC.chatEvent, listener);
       return () => ipcRenderer.removeListener(IPC.chatEvent, listener);
+    },
+  },
+  lsp: {
+    hover: (relPath: string, position) => ipcRenderer.invoke(IPC.lspHover, relPath, position),
+    definition: (relPath: string, position) => ipcRenderer.invoke(IPC.lspDefinition, relPath, position),
+    references: (relPath: string, position) => ipcRenderer.invoke(IPC.lspReferences, relPath, position),
+  },
+  index: {
+    status: () => ipcRenderer.invoke(IPC.indexStatus),
+    onProgress: (cb: (p: IndexProgressEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, p: IndexProgressEvent) => cb(p);
+      ipcRenderer.on(IPC.indexProgress, listener);
+      return () => ipcRenderer.removeListener(IPC.indexProgress, listener);
     },
   },
 };

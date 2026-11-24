@@ -5,7 +5,7 @@ import { dialog } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import ignore, { type Ignore } from "ignore";
-import { languageIdByPath } from "@guanzhao/lang-registry";
+import { languageByPath, languageIdByPath } from "@guanzhao/lang-registry";
 import type { FileNode, TextDocument } from "@guanzhao/protocol";
 
 /** 超过该大小不进索引，仅可分块查看 */
@@ -121,5 +121,30 @@ export class WorkspaceService {
   async fileVersion(relPath: string): Promise<number> {
     const stat = await fs.stat(this.resolve(relPath));
     return stat.mtimeMs;
+  }
+
+  /** 遍历已注册语言的源码文件（忽略规则生效），供索引构建 */
+  async listSourceFiles(cap = 5000): Promise<Array<{ path: string; mtime: number; size: number }>> {
+    if (!this.rootPath) throw new Error("工作区未打开");
+    const out: Array<{ path: string; mtime: number; size: number }> = [];
+    const walk = async (relPath: string): Promise<void> => {
+      if (out.length >= cap) return;
+      const entries = await fs.readdir(path.join(this.rootPath!, relPath || "."), {
+        withFileTypes: true,
+      });
+      for (const d of entries) {
+        if (out.length >= cap) return;
+        const childRel = relPath ? `${relPath}/${d.name}` : d.name;
+        if (this.ig.ignores(childRel + (d.isDirectory() ? "/" : ""))) continue;
+        if (d.isDirectory()) {
+          await walk(childRel);
+        } else if (languageByPath(d.name)) {
+          const st = await fs.stat(path.join(this.rootPath!, childRel));
+          out.push({ path: childRel, mtime: st.mtimeMs, size: st.size });
+        }
+      }
+    };
+    await walk("");
+    return out;
   }
 }

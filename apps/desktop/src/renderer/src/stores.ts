@@ -32,6 +32,8 @@ interface AppState {
   streaming: boolean;
   pendingScope: "auto" | "file" | "project";
   lastError: string | null;
+  indexProgress: { done: number; total: number; current: string } | null;
+  indexDone: boolean;
 
   openWorkspace: () => Promise<void>;
   loadTree: (relPath: string) => Promise<void>;
@@ -43,6 +45,7 @@ interface AppState {
   setPendingScope: (s: AppState["pendingScope"]) => void;
   ask: (question: string) => Promise<void>;
   handleStreamEvent: (e: ChatStreamEvent) => void;
+  handleIndexProgress: (p: { done: number; total: number; current: string }) => void;
 }
 
 function findEnclosing(symbols: SymbolNode[], range: Range): SymbolNode | null {
@@ -76,11 +79,20 @@ export const useApp = create<AppState>((set, get) => ({
   streaming: false,
   pendingScope: "auto",
   lastError: null,
+  indexProgress: null,
+  indexDone: false,
 
   openWorkspace: async () => {
     try {
       const { rootPath, name } = await window.guanzhao.workspace.open();
-      set({ rootPath, rootName: name, treeCache: {}, expanded: { "": true } });
+      set({
+        rootPath,
+        rootName: name,
+        treeCache: {},
+        expanded: { "": true },
+        indexProgress: null,
+        indexDone: false,
+      });
       await get().loadTree("");
     } catch (err) {
       if ((err as Error).message !== "cancelled") {
@@ -191,5 +203,10 @@ export const useApp = create<AppState>((set, get) => ({
     }
     clone[clone.length - 1] = updated;
     set({ messages: clone });
+  },
+
+  handleIndexProgress: (p) => {
+    const done = p.total > 0 && p.done >= p.total;
+    set({ indexProgress: p, indexDone: done });
   },
 }));
