@@ -28,10 +28,11 @@ const (
 
 // Ready is handed to callers once the server answered a readiness probe.
 type Ready struct {
-	BaseURL string
-	Model   string
-	Dims    int
-	Version string
+	BaseURL     string
+	Model       string
+	Dims        int
+	Version     string
+	ContextSize int
 }
 
 // Status is a snapshot for the settings UI.
@@ -356,10 +357,11 @@ func (m *Manager) start(ctx context.Context) (Ready, runner, error) {
 		return Ready{}, nil, err
 	}
 	ready := Ready{
-		BaseURL: proc.BaseURL(),
-		Model:   install.ModelID,
-		Dims:    install.Dims,
-		Version: install.Version,
+		BaseURL:     proc.BaseURL(),
+		Model:       install.ModelID,
+		Dims:        install.Dims,
+		Version:     install.Version,
+		ContextSize: m.contextSize(),
 	}
 	if err := m.probe(startCtx, ready); err != nil {
 		proc.Stop()
@@ -422,10 +424,19 @@ func (m *Manager) onProgress(downloaded, total int64) {
 	}
 }
 
+// contextSize is the launched llama-server -c value; callers use it to budget
+// embedding requests.
+func (m *Manager) contextSize() int {
+	if m.manifest != nil && m.manifest.Runtime.ContextSize > 0 {
+		return m.manifest.Runtime.ContextSize
+	}
+	return defaultContextSize
+}
+
 func (m *Manager) serverArgs() []string {
 	pooling := "last"
 	normalize := 2
-	contextSize, batchSize, ubatchSize := defaultContextSize, defaultBatchSize, defaultUBatchSize
+	contextSize, batchSize, ubatchSize := m.contextSize(), defaultBatchSize, defaultUBatchSize
 	args := []string{"--embeddings"}
 	if m.manifest != nil {
 		runtimeSpec := m.manifest.Runtime
@@ -434,9 +445,6 @@ func (m *Manager) serverArgs() []string {
 		}
 		if runtimeSpec.EmbedNormalize != 0 {
 			normalize = runtimeSpec.EmbedNormalize
-		}
-		if runtimeSpec.ContextSize > 0 {
-			contextSize = runtimeSpec.ContextSize
 		}
 		if runtimeSpec.BatchSize > 0 {
 			batchSize = runtimeSpec.BatchSize

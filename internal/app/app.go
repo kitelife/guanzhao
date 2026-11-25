@@ -8,6 +8,8 @@ import (
 	"dev.guanzhao.app/desktop/internal/notes"
 	"dev.guanzhao.app/desktop/internal/prefs"
 	"dev.guanzhao.app/desktop/internal/workspace"
+	_ "embed"
+	"log"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -16,6 +18,9 @@ import (
 
 	"dev.guanzhao.app/desktop/internal/embedlocal"
 )
+
+//go:embed assets/tray.png
+var trayIcon []byte
 
 var (
 	chatEvent           = mygo.NewEvent[ChatStreamEvent]("chat:event")
@@ -40,7 +45,11 @@ type App struct {
 
 	mu      sync.Mutex
 	win     *mygo.Window
+	tray    *mygo.Tray
 	embedMu sync.Mutex
+	// quitting is set when a quit starts, so window close hides instead of
+	// blocks the quit. Main thread only.
+	quitting bool
 }
 
 // New creates the app (call before App.Run; must not touch APIs that require the event loop).
@@ -106,12 +115,13 @@ func (a *App) rebuildVectors() {
 	a.index.RebuildVectors(a.emitIndexProgress)
 }
 
-// Start is the App.WhenReady callback: creates the window, installs the menu,
-// and hooks up the lifecycle.
+// Start is the App.WhenReady callback: creates the window, installs the menu
+// and the menu bar icon, and hooks up the lifecycle.
 func (a *App) Start() {
 	mygo.Theme.SetSource(themeSource(a.prefs.Theme()))
 	a.createWindow()
 	a.installMenu()
+	a.installTray()
 	a.installLifecycle()
 }
 
@@ -139,10 +149,59 @@ func (a *App) createWindow() {
 		StateKey:        "main",
 		BackgroundColor: background,
 		Hidden:          true,
+		// Draw our own title bar while keeping the native window controls.
+		TitleBarStyle: mygo.TitleBarHiddenInset,
+		// Center the traffic lights in the 44px top bar.
+		TrafficLightPosition: &mygo.Point{X: 18, Y: 15},
 	})
 	a.win = win
 	a.mu.Unlock()
 	win.OnReadyToShow(win.Show)
+	win.OnClose(func(e *mygo.CloseEvent) {
+		// Without a tray icon there is no way back to a hidden window.
+		if a.quitting || a.tray == nil {
+			return
+		}
+		e.PreventDefault()
+		win.Hide()
+	})
+}
+
+// showMainWindow brings the window back from the menu bar icon or the Dock.
+func (a *App) showMainWindow() {
+	a.mu.Lock()
+	win := a.win
+	a.mu.Unlock()
+	if win == nil || win.IsDestroyed() {
+		a.createWindow()
+		return
+	}
+	win.Show()
+	win.Focus()
+}
+
+func (a *App) installTray() {
+	tray, err := mygo.NewTray(mygo.TrayOptions{
+		ID:             "guanzhao",
+		Icon:           trayIcon,
+		IconIsTemplate: true,
+		ToolTip:        "观照 · 代码辅助阅读",
+	})
+	if err != nil {
+		log.Println("tray:", err)
+		return
+	}
+	a.tray = tray
+	tray.OnClick(a.showMainWindow)
+	tray.OnRightClick(func() {
+		tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+			{Label: "显示观照", Click: func(*mygo.MenuItem, *mygo.Window) { a.showMainWindow() }},
+			mygo.Separator(),
+			{Label: "退出观照", Role: mygo.RoleQuit},
+		}))
+		tray.PopUpMenu()
+		tray.SetMenu(nil)
+	})
 }
 
 func (a *App) installMenu() {
@@ -178,26 +237,23 @@ func (a *App) installLifecycle() {
 }
 
 func (a *App) registerLifecycle() {
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.quitting = true
+	})
 	mygo.App.OnWindowAllClosed(func() {
-		if runtime.GOOS != "darwin" {
+		// Fall back to quitting when the menu bar icon is unavailable.
+		if a.tray == nil && runtime.GOOS != "darwin" {
 			mygo.App.Quit()
 		}
 	})
-	mygo.App.OnActivate(func(hasVisibleWindows bool) {
-		if hasVisibleWindows {
-			return
-		}
-		a.mu.Lock()
-		win := a.win
-		a.mu.Unlock()
-		if win != nil && !win.IsDestroyed() {
-			win.Show()
-			win.Focus()
-			return
-		}
-		a.createWindow()
+	mygo.App.OnActivate(func(bool) {
+		a.showMainWindow()
 	})
 	mygo.App.OnQuit(func() {
+		if a.tray != nil {
+			a.tray.Destroy()
+			a.tray = nil
+		}
 		a.shutdown()
 	})
 }

@@ -1,11 +1,12 @@
 package index
 
 import (
-	"encoding/binary"
 	"dev.guanzhao.app/desktop/internal/embedding"
 	"dev.guanzhao.app/desktop/internal/model"
+	"encoding/binary"
 	"math"
 	"sort"
+	"unicode/utf8"
 )
 
 const (
@@ -77,10 +78,7 @@ func (x *Index) buildVectors(gen int, onProgress func(model.IndexProgress)) {
 				continue
 			}
 			text := chunk.Name + "\n" + chunk.Signature + "\n" + chunk.Content
-			if len(text) > maxEmbedChars {
-				text = text[:maxEmbedChars]
-			}
-			texts = append(texts, text)
+			texts = append(texts, clampEmbedText(text))
 			lastPath = chunk.Path
 		}
 		x.mu.RUnlock()
@@ -156,10 +154,7 @@ func (x *Index) SearchAsync(query string, k int) []SearchHit {
 	if provider == nil {
 		return x.Search(query, k)
 	}
-	text := query
-	if len(text) > maxEmbedChars {
-		text = text[:maxEmbedChars]
-	}
+	text := clampEmbedText(query)
 	var vectors [][]float32
 	var err error
 	if queryProvider, ok := provider.(embedding.QueryEmbeddingProvider); ok {
@@ -301,6 +296,18 @@ func (x *Index) loadVectorCache(model string) *vectorCache {
 	x.vectors = cache
 	x.mu.Unlock()
 	return cache
+}
+
+// clampEmbedText caps one embedding input by bytes without splitting a rune.
+func clampEmbedText(text string) string {
+	if len(text) <= maxEmbedChars {
+		return text
+	}
+	cut := maxEmbedChars
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 func float32ToBytes(vec []float32) []byte {

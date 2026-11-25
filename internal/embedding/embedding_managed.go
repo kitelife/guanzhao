@@ -100,7 +100,7 @@ func (m *managedEmbedder) clientFor(ready embedlocal.Ready) *HTTPEmbedder {
 		return m.client
 	}
 	m.url = ready.BaseURL
-	m.client = NewLocalHTTPEmbedder(ready.BaseURL, ready.Model, m.batch)
+	m.client = NewLocalHTTPEmbedder(ready.BaseURL, ready.Model, m.batch, ready.ContextSize)
 	return m.client
 }
 

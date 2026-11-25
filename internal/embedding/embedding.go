@@ -2,10 +2,10 @@ package embedding
 
 import (
 	"bytes"
+	"dev.guanzhao.app/desktop/internal/model"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/model"
 	"io"
 	"net/http"
 	"strings"
@@ -31,14 +31,17 @@ type QueryEmbeddingProvider interface {
 // HTTPEmbedder is an OpenAI-compatible /embeddings client (Ollama / OpenAI / compatible
 // gateway).
 type HTTPEmbedder struct {
-	model  string
-	batch  int
-	url    string
-	apiKey string
-	client *http.Client
+	model     string
+	batch     int
+	maxTokens int
+	url       string
+	apiKey    string
+	client    *http.Client
 }
 
 // NewHTTPEmbedder creates a client; returns nil when endpoint or model is empty.
+// maxTokens stays 0 (unlimited), which suits providers that cap each input rather
+// than the whole request.
 func NewHTTPEmbedder(endpoint, model string, batchSize int, apiKey string) *HTTPEmbedder {
 	endpoint = strings.TrimSpace(endpoint)
 	model = strings.TrimSpace(model)
@@ -58,12 +61,15 @@ func NewHTTPEmbedder(endpoint, model string, batchSize int, apiKey string) *HTTP
 }
 
 // NewLocalHTTPEmbedder builds a client for a localhost sidecar. It never uses a
-// system proxy, which may otherwise intercept 127.0.0.1 requests.
-func NewLocalHTTPEmbedder(endpoint, model string, batchSize int) *HTTPEmbedder {
+// system proxy, which may otherwise intercept 127.0.0.1 requests. contextSize is the
+// server's -c value: one request may not exceed it, so inputs are packed into
+// token-budgeted batches (0 falls back to the batch limit alone).
+func NewLocalHTTPEmbedder(endpoint, model string, batchSize, contextSize int) *HTTPEmbedder {
 	embedder := NewHTTPEmbedder(endpoint, model, batchSize, "")
 	if embedder == nil {
 		return nil
 	}
+	embedder.maxTokens = contextTokenBudget(contextSize)
 	embedder.client = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	return embedder
 }
@@ -80,18 +86,157 @@ func (e *HTTPEmbedder) Embed(texts []string) ([][]float32, error) {
 		return nil, nil
 	}
 	out := make([][]float32, 0, len(texts))
-	for i := 0; i < len(texts); i += e.batch {
-		end := i + e.batch
-		if end > len(texts) {
-			end = len(texts)
+	for start := 0; start < len(texts); {
+		end := start + e.fitBatch(texts[start:])
+		batch := make([]string, end-start)
+		for i, text := range texts[start:end] {
+			batch[i] = e.clampText(text)
 		}
-		batch, err := e.embedBatch(texts[i:end])
+		vectors, err := e.embedBatchResilient(batch)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, batch...)
+		out = append(out, vectors...)
+		start = end
 	}
 	return out, nil
+}
+
+// fitBatch returns how many texts fit in one request: bounded by the batch size and,
+// for local runtimes, by the context token budget.
+func (e *HTTPEmbedder) fitBatch(texts []string) int {
+	limit := e.batch
+	if limit > len(texts) {
+		limit = len(texts)
+	}
+	if e.maxTokens <= 0 || limit <= 1 {
+		return limit
+	}
+	used := 0
+	for i := 0; i < limit; i++ {
+		cost := estimateTextTokens(texts[i])
+		if i == 0 {
+			used = cost
+			continue
+		}
+		if used+cost > e.maxTokens {
+			return i
+		}
+		used += cost
+	}
+	return limit
+}
+
+// clampText keeps a single input inside the request budget; llama-server rejects the
+// whole request when one input overflows the context.
+func (e *HTTPEmbedder) clampText(text string) string {
+	if e.maxTokens <= 0 || estimateTextTokens(text) <= e.maxTokens {
+		return text
+	}
+	return truncateToTokens(text, e.maxTokens-textOverhead)
+}
+
+// embedBatchResilient retries with smaller batches when the runtime reports an
+// overflow despite the estimate (tokenizers may split text more aggressively than
+// estimated).
+func (e *HTTPEmbedder) embedBatchResilient(batch []string) ([][]float32, error) {
+	vectors, err := e.embedBatch(batch)
+	if err == nil {
+		return vectors, nil
+	}
+	if !isContextSizeError(err) {
+		return nil, err
+	}
+	if len(batch) > 1 {
+		mid := len(batch) / 2
+		first, err := e.embedBatchResilient(batch[:mid])
+		if err != nil {
+			return nil, err
+		}
+		second, err := e.embedBatchResilient(batch[mid:])
+		if err != nil {
+			return nil, err
+		}
+		return append(first, second...), nil
+	}
+	text := batch[0]
+	for range 6 {
+		next := truncateToTokens(text, estimateTextTokens(text)/2)
+		if next == "" || next == text {
+			break
+		}
+		text = next
+		vectors, err = e.embedBatch([]string{text})
+		if err == nil {
+			return vectors, nil
+		}
+		if !isContextSizeError(err) {
+			return nil, err
+		}
+	}
+	return nil, err
+}
+
+// isContextSizeError matches llama.cpp's exceed_context_size_error response.
+func isContextSizeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "exceed_context_size") ||
+		(strings.Contains(msg, "context size") && strings.Contains(msg, "exceed"))
+}
+
+const textOverhead = 4
+
+// estimateTextTokens approximates the model tokenizer: CJK as one token per rune,
+// other text as one token per three runes, plus per-input special tokens. The
+// three-rune divisor is deliberately conservative for code.
+func estimateTextTokens(text string) int {
+	cjk, other := 0, 0
+	for _, r := range text {
+		if isCJK(r) {
+			cjk++
+		} else {
+			other++
+		}
+	}
+	return cjk + (other+2)/3 + textOverhead
+}
+
+func isCJK(r rune) bool {
+	return (r >= 0x3400 && r <= 0x9fff) || (r >= 0xf900 && r <= 0xfaff)
+}
+
+// truncateToTokens cuts text at a rune boundary so it fits maxTokens.
+func truncateToTokens(text string, maxTokens int) string {
+	if maxTokens <= textOverhead {
+		return ""
+	}
+	cjk, other := 0, 0
+	for i, r := range text {
+		if isCJK(r) {
+			cjk++
+		} else {
+			other++
+		}
+		if cjk+(other+2)/3+textOverhead > maxTokens {
+			return text[:i]
+		}
+	}
+	return text
+}
+
+// contextTokenBudget leaves headroom for chat templates and tokenizer drift.
+func contextTokenBudget(contextSize int) int {
+	if contextSize <= 0 {
+		return 0
+	}
+	budget := contextSize - contextSize/8
+	if budget < 256 {
+		budget = contextSize
+	}
+	return budget
 }
 
 type embeddingResponse struct {

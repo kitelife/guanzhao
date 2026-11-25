@@ -2,10 +2,10 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"dev.guanzhao.app/desktop/internal/embedding"
 	"dev.guanzhao.app/desktop/internal/llm"
 	"dev.guanzhao.app/desktop/internal/symbols"
+	"fmt"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -294,7 +294,7 @@ func (s *Settings) testManagedEmbedding(ctx context.Context) EmbeddingTestResult
 		return EmbeddingTestResult{OK: false, Message: err.Error()}
 	}
 	defer release()
-	client := embedding.NewLocalHTTPEmbedder(ready.BaseURL, ready.Model, 1)
+	client := embedding.NewLocalHTTPEmbedder(ready.BaseURL, ready.Model, 1, ready.ContextSize)
 	if client == nil {
 		return EmbeddingTestResult{OK: false, Message: "本地 embedding 端点无效"}
 	}

@@ -68,13 +68,14 @@ body {
   height: 100vh;
 }
 
-/* Top bar */
+/* Top bar — also the title bar of the frameless window (native controls overlay it) */
 .topbar {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px;
-  height: 44px;
+  padding-left: max(16px, calc(var(--mygo-titlebar-inset-left, 0px) + 4px));
+  padding-right: max(16px, calc(var(--mygo-titlebar-inset-right, 0px) + 4px));
+  height: max(44px, var(--mygo-titlebar-height, 44px));
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
   -webkit-app-region: drag;
