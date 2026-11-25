@@ -9,6 +9,6 @@ export default defineConfig({
   devCommand: "bun run dev:web",
   buildCommand: "bun run build:web",
   frontendDist: "dist",
-  bindings: "src/renderer/src/mygo.ts",
+  bindings: "ui/src/mygo.ts",
   out: "build",
 });

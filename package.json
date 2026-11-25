@@ -5,17 +5,41 @@
   "description": "代码辅助阅读工具 — 针对项目/文件/类/函数/代码块向大模型提问的桌面应用（mygo）",
   "type": "module",
   "scripts": {
-    "dev": "bun run --filter @guanzhao/desktop dev",
-    "build": "bun run --filter @guanzhao/desktop build",
-    "typecheck": "bun run --filter @guanzhao/desktop typecheck && cd apps/desktop && go vet ./...",
-    "test": "bun run --filter @guanzhao/desktop test"
+    "dev": "node scripts/sync-wasm.mjs && mygo dev",
+    "build": "node scripts/sync-wasm.mjs && mygo build",
+    "dev:web": "node scripts/sync-wasm.mjs && vite",
+    "build:web": "tsc --noEmit -p tsconfig.web.json && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.web.json && go vet ./...",
+    "test": "go test ./...",
+    "generate": "mygo generate"
+  },
+  "dependencies": {
+    "@guanzhao/lang-registry": "workspace:*",
+    "@guanzhao/protocol": "workspace:*",
+    "@guanzhao/shared": "workspace:*",
+    "@radix-ui/react-dialog": "^1.3.1",
+    "katex": "^0.19.1",
+    "monaco-editor": "^0.58.0",
+    "mygo-runtime": "^0.8.3",
+    "pele": "^1.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tree-sitter-wasms": "^0.1.13",
+    "web-tree-sitter": "^0.25.10",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "typescript": "^5.9.0"
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "mygo-cli": "^0.8.3",
+    "typescript": "^5.9.0",
+    "vite": "^8.3.8"
   },
   "packageManager": "bun@1.4.5",
   "workspaces": [
-    "apps/*",
     "packages/*"
   ],
   "trustedDependencies": ["esbuild"]

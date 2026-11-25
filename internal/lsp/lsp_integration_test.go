@@ -12,7 +12,7 @@ import (
 )
 
 // End-to-end validation against a real typescript-language-server (server must be in PATH):
-// GUANZHAO_LSP_TEST=1 PATH=$PWD/node_modules/.bin:$PATH go test -run TestLSPIntegration ./internal/app/
+// GUANZHAO_LSP_TEST=1 PATH=$PWD/node_modules/.bin:$PATH go test -run TestLSPIntegration ./internal/lsp/
 func TestLSPIntegration(t *testing.T) {
 	if os.Getenv("GUANZHAO_LSP_TEST") != "1" {
 		t.Skip("set GUANZHAO_LSP_TEST=1 to run")

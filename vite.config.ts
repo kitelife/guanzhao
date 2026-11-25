@@ -26,7 +26,7 @@ function contentSecurityPolicy(): Plugin {
 }
 
 export default defineConfig({
-  root: fileURLToPath(new URL("./src/renderer", import.meta.url)),
+  root: fileURLToPath(new URL("./ui", import.meta.url)),
   publicDir: fileURLToPath(new URL("./public", import.meta.url)),
   base: "/",
   plugins: [react(), contentSecurityPolicy()],

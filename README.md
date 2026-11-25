@@ -8,8 +8,8 @@
 - **[mygo](https://github.com/egoist/mygo)**（Go，纯 Go 无 cgo）：窗口、菜单、文件系统、
   文件监听、系统钥匙串、LSP 子进程 —— 单二进制、系统 WebView，不内嵌 Chromium/Node。
 - **Go 后端 + React 19 / TypeScript 前端**（Vite 8）：前后端通过 mygo 的**类型化绑定**
-  （`mygo generate` 生成 `src/renderer/src/mygo.ts`）通信；`window.guanzhao` 契约由
-  `src/renderer/src/bridge.ts` 适配，React 组件保持原样。
+  （`mygo generate` 生成 `ui/src/mygo.ts`）通信；`window.guanzhao` 契约由
+  `ui/src/api/bridge.ts` 适配，React 组件保持原样。
 - **Monaco Editor**：只读代码视图（高亮/折叠/minimap）。
 - **tree-sitter（web-tree-sitter 0.25.10 + tree-sitter-wasms）**：运行在**渲染进程**，
   负责精确大纲与光标作用域；索引侧的符号由 Go 侧启发式提取。
@@ -23,39 +23,42 @@
 
 ## 目录结构
 
+根目录即应用目录（单应用，mygo 官方模板布局）：
+
 ```
-apps/desktop/
-  main.go                  mygo 入口（绑定服务；可选 `mcp` 子命令）
-  go.mod                   module dev.guanzhao.app/desktop（带域名，供 mygo generate 解析文档）
-  internal/
-    model/                 跨层 DTO（JSON 契约，对应 packages/protocol）
-    workspace/             项目生命周期、文件树、忽略规则、敏感路径守卫
-    symbols/               语言注册表 + 启发式符号提取
-    index/                 符号/分块倒排索引、Repo Map、混合检索（词法 + 向量）与快照
-    embedding/             OpenAI 兼容 Embedding 客户端 + 托管本地 llama.cpp sidecar 适配
-    embedlocal/            本地 embedding 运行时下载/启动/健康检查
-    llm/                   Anthropic Messages / OpenAI 兼容 Chat Completions 流式客户端
-    lsp/                   手写 JSON-RPC LSP 客户端与会话管理
-    notes/                 阅读笔记/标注存储
-    prefs/                 preferences.json + 系统钥匙串（失败回退 0600 文件）
-    fonts/                 系统字体枚举（CoreText / 扫描）
-    codetool/              只读代码工具（search_code/get_symbols/read_scope/project_info）
-    mcpserver/             stdio MCP server（复用 codetool 与索引快照）
-    app/                   应用层：装配、绑定门面、对话编排、上下文构建、设置服务
-  src/renderer/            React UI（Monaco、对话、大纲、设置）
-    src/api/bridge.ts      window.guanzhao ← mygo 生成的类型化客户端
-    src/lib/               theme / fonts / system-fonts / tree-sitter 大纲
-    src/markdown/          react-markdown 渲染、KaTeX、SVG、embed 插件
-    src/stores/app.ts      Zustand 应用状态
-    src/components/        chat / code / files / notes / layout / settings
-    src/mygo.ts            `mygo generate` 产物（勿手改）
-  public/wasm/             tree-sitter 运行时与语法（由 scripts/sync-wasm.mjs 生成）
-  resources/               应用图标
-  mygo.config.ts           mygo 配置（名称/标识/前端构建/输出目录）
-packages/protocol/         共享领域类型（zod）
-packages/lang-registry/    语言注册表（新增语言 = 加一条数据）
-packages/shared/           工具函数（token 估算 / 截断 / id；浏览器可用）
-docs/                      设计文档与 ADR
+main.go                  mygo 入口（绑定服务；可选 `mcp` 子命令）
+go.mod                   module dev.guanzhao.app/desktop（带域名，供 mygo generate 解析文档）
+internal/
+  model/                 跨层 DTO（JSON 契约，对应 packages/protocol）
+  workspace/             项目生命周期、文件树、忽略规则、敏感路径守卫
+  symbols/               语言注册表 + 启发式符号提取
+  index/                 符号/分块倒排索引、Repo Map、混合检索（词法 + 向量）与快照
+  embedding/             OpenAI 兼容 Embedding 客户端 + 托管本地 llama.cpp sidecar 适配
+  embedlocal/            本地 embedding 运行时下载/启动/健康检查
+  llm/                   Anthropic Messages / OpenAI 兼容 Chat Completions 流式客户端
+  lsp/                   手写 JSON-RPC LSP 客户端与会话管理
+  notes/                 阅读笔记/标注存储
+  prefs/                 preferences.json + 系统钥匙串（失败回退 0600 文件）
+  fonts/                 系统字体枚举（CoreText / 扫描）
+  codetool/              只读代码工具（search_code/get_symbols/read_scope/project_info）
+  mcpserver/             stdio MCP server（复用 codetool 与索引快照）
+  app/                   应用层：装配、绑定门面、对话编排、上下文构建、设置服务
+ui/                      React UI（Monaco、对话、大纲、设置）
+  src/api/bridge.ts      window.guanzhao ← mygo 生成的类型化客户端
+  src/lib/               theme / fonts / system-fonts / tree-sitter 大纲
+  src/markdown/          react-markdown 渲染、KaTeX、SVG、embed 插件
+  src/stores/app.ts      Zustand 应用状态
+  src/components/        chat / code / files / notes / layout / settings
+  src/mygo.ts            `mygo generate` 产物（勿手改）
+public/wasm/             tree-sitter 运行时与语法（由 scripts/sync-wasm.mjs 生成）
+resources/               应用图标
+scripts/                 构建辅助脚本
+mygo.config.ts           mygo 配置（名称/标识/前端构建/输出目录）
+vite.config.ts           前端构建（root = ui/，产物 dist/）
+packages/protocol/       共享领域类型（zod）
+packages/lang-registry/  语言注册表（新增语言 = 加一条数据）
+packages/shared/         工具函数（token 估算 / 截断 / id；浏览器可用）
+docs/                    设计文档与 ADR
 ```
 
 分层约定：`internal/model` 只放 DTO，不依赖任何内部包；`workspace/symbols/index/…`
@@ -75,7 +78,7 @@ bun run build         # mygo build：前端嵌入二进制 → build/darwin-arm6
 ```
 
 `mygo build` 在 macOS 上会继续生成 dmg；受限环境（无 `hdiutil` 权限）可加
-`-skip-dmg` 只出 `.app`。开发调试可直接在 `apps/desktop` 里运行
+`-skip-dmg` 只出 `.app`。开发调试可直接在仓库根运行
 `bun node_modules/mygo-cli/bin/mygo.js dev`。
 
 > `public/wasm/` 由 `scripts/sync-wasm.mjs` 在 dev/build 前生成，不入库。
@@ -165,7 +168,6 @@ bun run build         # mygo build：前端嵌入二进制 → build/darwin-arm6
 ## 打包
 
 ```bash
-cd apps/desktop
 bun run build                    # → build/darwin-arm64/观照.app（≈49MB）
 bun node_modules/mygo-cli/bin/mygo.js build -skip-dmg   # 受限环境只出 .app
 ```

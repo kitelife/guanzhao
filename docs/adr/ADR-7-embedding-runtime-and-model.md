@@ -5,7 +5,7 @@
 | 编号 | ADR-7 |
 | 状态 | 已接受（Accepted） |
 | 日期 | 2026-11-25 |
-| 关联 | 设计文档 §3.6 索引与检索、§5 模块详细设计；代码 `apps/desktop/internal/app/embedding.go`、`vector.go`、`settings.go` |
+| 关联 | 设计文档 §3.6 索引与检索、§5 模块详细设计；代码 `internal/embedding/embedding.go`、`internal/index/vector.go`、`internal/app/settings.go` |
 | 决策者 | 架构评审 |
 
 ---
@@ -111,7 +111,7 @@
 2. `EmbeddingProvider` 增加查询/文档非对称接口；`vector.go:85`（文档）与 `vector.go:161`（查询）分别调用。
 3. 截断从"按字节 8000"改为"按 token 预算 + 优先级"（`Name` / `Signature` / 前置 docstring 优先），并为 Qwen3 设足够大的预算。
 4. `Settings.SaveEmbeddingConfig` 在 `managed-local` 下触发 `Ensure(ctx)`；`TestEmbedding` 复用同一健康检查；`RebuildEmbeddings` 语义不变。
-5. 新增 `internal/app/embedlocal/`：`manifest.go`（平台/版本/URL/sha256/体积）、`download.go`（下载/校验/原子解压/进度）、`process.go`（spawn/端口/健康检查/pid 锁/清理）、`manager.go`（状态机/单飞/退避/空闲退出）。
+5. 新增 `internal/embedlocal/`：`manifest.go`（平台/版本/URL/sha256/体积）、`download.go`（下载/校验/原子解压/进度）、`process.go`（spawn/端口/健康检查/pid 锁/清理）、`manager.go`（状态机/单飞/退避/空闲退出）。
 
 ---
 
