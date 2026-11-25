@@ -1,10 +1,10 @@
 /**
- * 前后端共享的领域类型与 IPC 契约（zod schema + 推断类型）。
- * 所有跨 main/renderer 边界的数据都必须在此声明。
+ * Domain types and IPC contract shared by main and renderer (zod schemas + inferred types).
+ * Every piece of data crossing the main/renderer boundary must be declared here.
  */
 import { z } from "zod";
 
-// ---------------------------------------------------------------- 基础结构
+// ---------------------------------------------------------------- Base structures
 
 export const PositionSchema = z.object({
   /** 0-based */
@@ -19,7 +19,7 @@ export type Range = z.infer<typeof RangeSchema>;
 
 export const FileNodeSchema = z.object({
   name: z.string(),
-  /** 相对项目根的路径，使用 '/' 分隔 */
+  /** Path relative to the project root, using '/' as separator */
   path: z.string(),
   kind: z.enum(["file", "directory"]),
   size: z.number().optional(),
@@ -31,12 +31,12 @@ export const TextDocumentSchema = z.object({
   path: z.string(),
   text: z.string(),
   language: z.string(),
-  /** 是否因超大文件被截断 */
+  /** Whether the file was truncated because it is too large */
   truncated: z.boolean().default(false),
 });
 export type TextDocument = z.infer<typeof TextDocumentSchema>;
 
-// ---------------------------------------------------------------- 符号（大纲）
+// ---------------------------------------------------------------- Symbols (outline)
 
 export const SymbolKindSchema = z.enum([
   "class",
@@ -55,17 +55,17 @@ export interface SymbolNode {
   id: string;
   kind: SymbolKind;
   name: string;
-  /** 单行签名（含修饰符/返回类型） */
+  /** Single-line signature (including modifiers/return type) */
   signature: string;
-  /** 名称范围 */
+  /** Name range */
   range: Range;
-  /** 含 docstring/注释的完整范围 */
+  /** Full range including docstring/comments */
   fullRange: Range;
   children: SymbolNode[];
   language: string;
 }
 
-// ---------------------------------------------------------------- 设置（M3）
+// ---------------------------------------------------------------- Settings (M3)
 
 export interface LspServerStatus {
   languageId: string;
@@ -77,14 +77,55 @@ export interface LspServerStatus {
   autoInstallable: boolean;
 }
 
-export interface PiStatus {
-  cliAvailable: boolean;
-  mcpConfigured: boolean;
-  agentDirExists: boolean;
-  configDir: string;
+/** Chat model configuration (the API key is never returned in plaintext) */
+export interface ProviderConfig {
+  /** "anthropic" or "openai" (OpenAI-compatible endpoint) */
+  kind: string;
+  endpoint: string;
+  model: string;
+  contextWindow: number;
+  apiKeySet: boolean;
 }
 
-/** M4：可插拔上下文提供者（内置注册表，设置页可启停） */
+export interface ProviderConfigPatch {
+  kind?: string;
+  endpoint?: string;
+  model?: string;
+  contextWindow?: number;
+  /** Empty string = clear; omitted = keep unchanged */
+  apiKey?: string | null;
+}
+
+export interface ProviderTestInput {
+  kind: string;
+  endpoint: string;
+  model: string;
+  apiKey?: string;
+}
+
+export interface TestResult {
+  ok: boolean;
+  message: string;
+}
+
+/** UI fonts: English primary + Chinese fallback + content size (empty/0 = system default) */
+export interface FontConfig {
+  english: string;
+  chinese: string;
+  /**
+   * Unified font size (px) for code display, file tree, outline, problems, and
+   * references; 0 = per-section default.
+   */
+  size: number;
+}
+
+export interface FontConfigPatch {
+  english?: string;
+  chinese?: string;
+  size?: number;
+}
+
+/** M4: pluggable context providers (built-in registry, can be toggled in settings) */
 export interface ContextProviderInfo {
   id: string;
   displayName: string;
@@ -92,32 +133,50 @@ export interface ContextProviderInfo {
   enabled: boolean;
 }
 
-/** M4：向量检索（OpenAI 兼容 /embeddings 端点） */
+/** M4: vector search (OpenAI-compatible /embeddings endpoint) */
+export type EmbeddingMode = "remote" | "managed-local";
+
 export interface EmbeddingConfigView {
   enabled: boolean;
+  /** "remote" uses the configured endpoint; "managed-local" supervises a local sidecar */
+  mode: EmbeddingMode | string;
   endpoint: string;
   model: string;
   batchSize: number;
-  /** 是否已保存 API Key（不回传明文） */
+  /** Whether an API key is saved (never returned in plaintext) */
   apiKeySet: boolean;
   indexedChunks: number;
   totalChunks: number;
   building: boolean;
+  /** Managed-local lifecycle: idle | installing | starting | ready | failed */
+  runtimeState?: string;
+  runtimeMessage?: string;
+  runtimeDownloaded?: number;
+  runtimeTotal?: number;
+  /** Managed-local path overrides; empty means "use manifest.json / download". */
+  runtimePath?: string;
+  modelPath?: string;
+  manifestPath?: string;
 }
 
 export interface EmbeddingConfigPatch {
   enabled?: boolean;
+  mode?: EmbeddingMode | string;
   endpoint?: string;
   model?: string;
   batchSize?: number;
-  /** 空字符串 = 清除；省略 = 保持不变 */
+  runtimePath?: string;
+  modelPath?: string;
+  manifestPath?: string;
+  /** Empty string = clear; omitted = keep unchanged */
   apiKey?: string | null;
 }
 
 export interface EmbeddingTestInput {
+  mode?: EmbeddingMode | string;
   endpoint: string;
   model: string;
-  /** 留空时用已保存的 Key */
+  /** Uses the saved key when left empty */
   apiKey?: string | null;
 }
 
@@ -128,9 +187,20 @@ export interface EmbeddingTestResult {
 }
 
 export interface SettingsApi {
+  /** UI theme: "light" | "dark" */
+  theme(): Promise<string>;
+  setTheme(theme: string): Promise<string>;
+  /** UI fonts: empty string means system default */
+  fonts(): Promise<FontConfig>;
+  saveFonts(patch: FontConfigPatch): Promise<FontConfig>;
+  /** Max tool-call rounds (1–50) */
+  maxToolRounds(): Promise<number>;
+  saveMaxToolRounds(rounds: number): Promise<number>;
   lspStatus(): Promise<LspServerStatus[]>;
   installLsp(command: string): Promise<{ ok: boolean; output: string }>;
-  piStatus(): Promise<PiStatus>;
+  providerConfig(): Promise<ProviderConfig>;
+  saveProviderConfig(patch: ProviderConfigPatch): Promise<ProviderConfig>;
+  testProvider(input: ProviderTestInput): Promise<TestResult>;
   rebuildIndex(): Promise<void>;
   contextProviders(): Promise<ContextProviderInfo[]>;
   setContextProvider(id: string, enabled: boolean): Promise<ContextProviderInfo[]>;
@@ -140,12 +210,12 @@ export interface SettingsApi {
   rebuildEmbeddings(): Promise<void>;
 }
 
-// ---------------------------------------------------------------- 笔记 / 标注（M4）
+// ---------------------------------------------------------------- Notes / annotations (M4)
 
 export const NoteAnchorSchema = z.object({
-  /** 相对工作区根的路径 */
+  /** Path relative to the workspace root */
   path: z.string(),
-  /** 0-based，含端点 */
+  /** 0-based, end-inclusive */
   startLine: z.number().int().nonnegative(),
   endLine: z.number().int().nonnegative(),
 });
@@ -153,12 +223,12 @@ export type NoteAnchor = z.infer<typeof NoteAnchorSchema>;
 
 export const CodeNoteSchema = z.object({
   id: z.string(),
-  /** 省略表示项目级笔记（无代码锚点） */
+  /** Omitted means a project-level note (no code anchor) */
   anchor: NoteAnchorSchema.optional(),
   title: z.string(),
-  /** Markdown 正文 */
+  /** Markdown body */
   body: z.string(),
-  /** AI 问答笔记：原始问题 / 回答 */
+  /** AI Q&A note: original question / answer */
   question: z.string().optional(),
   answer: z.string().optional(),
   tags: z.array(z.string()).default([]),
@@ -178,7 +248,7 @@ export const NoteCreateInputSchema = z.object({
 export type NoteCreateInput = z.infer<typeof NoteCreateInputSchema>;
 
 export const NoteUpdateInputSchema = z.object({
-  /** null 表示移除锚点（转为项目级笔记） */
+  /** null removes the anchor (converts to a project-level note) */
   anchor: NoteAnchorSchema.nullable().optional(),
   title: z.string().min(1).optional(),
   body: z.string().optional(),
@@ -197,13 +267,13 @@ export interface NotesApi {
   onChanged(cb: () => void): () => void;
 }
 
-// ---------------------------------------------------------------- 索引（M2）
+// ---------------------------------------------------------------- Index (M2)
 
 export interface IndexStats {
   files: number;
   symbols: number;
   chunks: number;
-  /** 已写入向量的 chunk 数 */
+  /** Number of chunks written to vectors */
   vectors?: number;
   building: boolean;
   buildingVectors?: boolean;
@@ -226,7 +296,7 @@ export interface IndexApi {
 // ---------------------------------------------------------------- LSP（M2）
 
 export interface HoverInfo {
-  /** markdown / plaintext 拼接内容 */
+  /** Concatenated markdown / plaintext content */
   contents: string;
   range?: Range;
 }
@@ -236,7 +306,7 @@ export interface LocationRef {
   range: Range;
 }
 
-/** LSP 诊断（severity: 1 error / 2 warning / 3 info / 4 hint） */
+/** LSP diagnostics (severity: 1 error / 2 warning / 3 info / 4 hint) */
 export interface DiagnosticInfo {
   path: string;
   range: Range;
@@ -250,32 +320,52 @@ export interface LspApi {
   hover(relPath: string, position: Position): Promise<HoverInfo | null>;
   definition(relPath: string, position: Position): Promise<LocationRef[]>;
   references(relPath: string, position: Position): Promise<LocationRef[]>;
-  /** 拉取指定文件诊断（订阅 onDiagnostics 后按事件刷新） */
+  /** Fetch diagnostics for a file (refreshed by events after subscribing to onDiagnostics) */
   diagnostics(relPath: string): Promise<DiagnosticInfo[]>;
-  /** 全部已打开文件的诊断（问题面板用） */
+  /** Diagnostics for all open files (used by the problems panel) */
   allDiagnostics(): Promise<DiagnosticInfo[]>;
   onDiagnostics(cb: (path: string) => void): () => void;
 }
 
-// ---------------------------------------------------------------- 提问作用域
+// ---------------------------------------------------------------- Ask scope
 
 export const AskScopeSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("project"), workspaceId: z.string() }),
   z.object({ type: z.literal("file"), path: z.string() }),
-  z.object({ type: z.literal("class"), path: z.string(), symbolId: z.string() }),
-  z.object({ type: z.literal("function"), path: z.string(), symbolId: z.string() }),
+  z.object({
+    type: z.literal("class"),
+    path: z.string(),
+    symbolId: z.string(),
+    /**
+     * Precise range/signature from renderer tree-sitter (Go-side symbols are
+     * heuristic; prefer this).
+     */
+    range: RangeSchema.optional(),
+    signature: z.string().optional(),
+    name: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("function"),
+    path: z.string(),
+    symbolId: z.string(),
+    range: RangeSchema.optional(),
+    signature: z.string().optional(),
+    name: z.string().optional(),
+  }),
   z.object({ type: z.literal("block"), path: z.string(), range: RangeSchema }),
 ]);
 export type AskScope = z.infer<typeof AskScopeSchema>;
 
-// ---------------------------------------------------------------- 会话 / 对话
+// ---------------------------------------------------------------- Sessions / chat
 
 export const ChatRoleSchema = z.enum(["user", "assistant"]);
 export type ChatRole = z.infer<typeof ChatRoleSchema>;
 
-/** 渲染端可见的流事件（由 Pi 会话事件翻译而来） */
+/** Stream events visible to the renderer (translated from Pi session events) */
 export type ChatStreamEvent =
   | { kind: "text_delta"; sessionId: string; delta: string }
+  /** Model thinking/reasoning delta (Anthropic thinking, OpenAI reasoning) */
+  | { kind: "thinking_delta"; sessionId: string; delta: string }
   | { kind: "tool_start"; sessionId: string; toolName: string }
   | { kind: "tool_end"; sessionId: string; toolName: string; ok: boolean }
   | { kind: "settled"; sessionId: string; aborted: boolean }
@@ -290,7 +380,7 @@ export type AskRequest = z.infer<typeof AskRequestSchema>;
 
 export interface AskResult {
   sessionId: string;
-  /** pi prompt 接受后的 disposition */
+  /** Disposition after the pi prompt is accepted */
   disposition: string;
 }
 
@@ -308,12 +398,12 @@ export interface StoredMessage {
   createdAt: number;
 }
 
-// ---------------------------------------------------------------- 会话完整回放（M4）
+// ---------------------------------------------------------------- Full session replay (M4)
 
 export interface ReplayToolCall {
   id: string;
   name: string;
-  /** JSON 字符串（超长会被截断并标注） */
+  /** JSON string (truncated and annotated if too long) */
   arguments?: string;
 }
 
@@ -321,7 +411,7 @@ export interface ReplayMessage {
   id: string;
   role: "user" | "assistant" | "toolResult" | "system";
   content: string;
-  /** 模型思考内容（若有） */
+  /** Model thinking content (if any) */
   thinking?: string;
   toolCalls?: ReplayToolCall[];
   toolName?: string;
@@ -330,23 +420,26 @@ export interface ReplayMessage {
   timestamp: number;
 }
 
-/** pi 会话 JSONL 的完整回放（消息真相源），缺失时 ChatStore 索引兜底 */
+/**
+ * Full replay of the pi session JSONL (source of truth for messages); falls back to the
+ * ChatStore index when missing.
+ */
 export interface SessionReplay {
   sessionId: string;
   title: string;
   piSessionId?: string;
   createdAt?: number;
   messages: ReplayMessage[];
-  /** 会话累计用量（pi 消息 usage 求和） */
+  /** Cumulative session usage (sum of pi message usage) */
   usage?: { input: number; output: number; total: number; cost: number };
-  /** true = 由 ChatStore 索引兜底（非 JSONL 完整回放） */
+  /** true = fallback from the ChatStore index (not a full JSONL replay) */
   fromIndex?: boolean;
 }
 
-// ---------------------------------------------------------------- IPC 契约
+// ---------------------------------------------------------------- IPC contract
 
 export interface WorkspaceApi {
-  /** dir 为空时弹出系统目录选择框 */
+  /** Pops up a system directory picker when dir is empty */
   open(dir?: string): Promise<{ rootPath: string; name: string }>;
   getTree(relPath: string, depth?: number): Promise<FileNode[]>;
   readFile(relPath: string): Promise<TextDocument>;
@@ -363,13 +456,13 @@ export interface ChatApi {
   abort(sessionId: string): Promise<void>;
   listSessions(): Promise<SessionMeta[]>;
   listMessages(sessionId: string): Promise<StoredMessage[]>;
-  /** pi JSONL 完整回放（含工具调用/思考/压缩摘要） */
+  /** Full pi JSONL replay (including tool calls/thinking/compaction summary) */
   replay(sessionId: string): Promise<SessionReplay>;
   saveAssistant(sessionId: string, content: string): Promise<void>;
   onEvent(cb: (e: ChatStreamEvent) => void): () => void;
 }
 
-/** preload 暴露给渲染进程的白名单 API */
+/** Whitelisted API exposed by preload to the renderer */
 export interface GuanzhaoAPI {
   workspace: WorkspaceApi;
   outline: OutlineApi;
@@ -379,9 +472,3 @@ export interface GuanzhaoAPI {
   settings: SettingsApi;
   notes: NotesApi;
 }
-
-/**
- * channel 常量定义在 `./ipc`（零运行时依赖），供 sandbox preload 以
- * `@guanzhao/protocol/ipc` 子路径引入，避免把 zod 带进 preload。
- */
-export { IPC, type IpcChannel } from "./ipc";

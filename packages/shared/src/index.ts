@@ -1,25 +1,41 @@
 /**
- * 通用工具函数（前后端共用）。
+ * Common utility functions (usable in the renderer: no Node built-in modules).
  */
-import { createHash } from "node:crypto";
 
-/** 粗略 token 估算：CJK 字符按 1 token、其余按 4 字符 1 token（设计文档 5.6 预算裁剪用） */
+/**
+ * Rough token estimate: CJK chars count as 1 token, others as 1 token per 4 chars
+ * (for budget trimming).
+ */
 export function estimateTokens(text: string): number {
   let cjk = 0;
   let other = 0;
   for (const ch of text) {
-    if (/[　-鿿豈-﫿]/.test(ch)) cjk++;
+    if (/[\u3400-\u9fff\uf900-\ufaff]/.test(ch)) cjk++;
     else other++;
   }
   return cjk + Math.ceil(other / 4);
 }
 
-/** id 生成：path + 范围哈希 */
+/**
+ * id generation: hash of path + range (dual-channel FNV-1a, 16 hex digits).
+ * Works in the browser; not cryptographic, only for identifying symbols within the UI.
+ */
 export function symbolId(path: string, fullStart: number, fullEnd: number): string {
-  return createHash("sha1").update(`${path}:${fullStart}-${fullEnd}`).digest("hex").slice(0, 16);
+  const text = `${path}:${fullStart}-${fullEnd}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0")).slice(0, 16);
 }
 
-/** 按 token 预算截断文本，显式标注省略（不允许无声丢弃） */
+/**
+ * Truncate text to a token budget, explicitly marking omissions (no silent dropping).
+ */
 export function truncateToBudget(text: string, budget: number): { text: string; omittedLines: number } {
   const lines = text.split("\n");
   const out: string[] = [];

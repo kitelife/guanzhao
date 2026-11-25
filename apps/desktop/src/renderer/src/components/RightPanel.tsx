@@ -1,26 +1,34 @@
 /**
- * 右侧辅助面板：大纲 / 问题 / 笔记 / 引用 四标签。
+ * Side panel: four tabs — Files / Outline / Problems / References — defaulting to the
+ * project file tree; notes have moved into the chat column.
  */
 import { useState } from "react";
 import { useApp } from "../stores";
-import { NotesPanel } from "./NotesPanel";
+import { FileTree } from "./FileTree";
 import { OutlinePanel } from "./OutlinePanel";
 import { ProblemsPanel } from "./ProblemsPanel";
 import { ReferencesPanel } from "./ReferencesPanel";
 
-type Tab = "outline" | "problems" | "notes" | "references";
+type Tab = "files" | "outline" | "problems" | "references";
 
 export function RightPanel() {
+  const rootName = useApp((s) => s.rootName);
   const symbols = useApp((s) => s.currentSymbols);
   const diagnosticsByPath = useApp((s) => s.diagnosticsByPath);
-  const notes = useApp((s) => s.notes);
   const references = useApp((s) => s.references);
   const problems = Object.values(diagnosticsByPath).reduce((n, ds) => n + ds.length, 0);
-  const [tab, setTab] = useState<Tab>("outline");
+  const [tab, setTab] = useState<Tab>("files");
 
   return (
     <div className="right-panel">
       <div className="tab-bar">
+        <button
+          className={tab === "files" ? "tab active" : "tab"}
+          title={rootName ?? "项目目录树"}
+          onClick={() => setTab("files")}
+        >
+          文件
+        </button>
         <button
           className={tab === "outline" ? "tab active" : "tab"}
           onClick={() => setTab("outline")}
@@ -33,9 +41,6 @@ export function RightPanel() {
         >
           问题<span className="tab-badge">{problems}</span>
         </button>
-        <button className={tab === "notes" ? "tab active" : "tab"} onClick={() => setTab("notes")}>
-          笔记<span className="tab-badge">{notes.length}</span>
-        </button>
         <button
           className={tab === "references" ? "tab active" : "tab"}
           onClick={() => setTab("references")}
@@ -44,9 +49,9 @@ export function RightPanel() {
         </button>
       </div>
       <div className="tab-body">
+        {tab === "files" && <FileTree />}
         {tab === "outline" && <OutlinePanel embedded />}
         {tab === "problems" && <ProblemsPanel embedded />}
-        {tab === "notes" && <NotesPanel embedded />}
         {tab === "references" && <ReferencesPanel embedded />}
       </div>
     </div>

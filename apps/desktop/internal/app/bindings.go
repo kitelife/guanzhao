@@ -1,0 +1,135 @@
+package app
+
+import "context"
+
+// Binding layer: exposes only the APIs the renderer needs
+// (internal methods do not appear in the TypeScript client).
+
+type workspaceAPI struct{ app *App }
+
+func (a workspaceAPI) Open(ctx context.Context, dir string) (OpenResult, error) {
+	return a.app.workspace.Open(ctx, dir)
+}
+func (a workspaceAPI) GetTree(relPath string) ([]FileNode, error) {
+	return a.app.workspace.Tree(relPath)
+}
+func (a workspaceAPI) ReadFile(relPath string) (TextDocument, error) {
+	return a.app.workspace.ReadFile(relPath)
+}
+
+type notesAPI struct{ app *App }
+
+func (a notesAPI) List(relPath string) ([]CodeNote, error) { return a.app.notes.List(relPath) }
+func (a notesAPI) Get(id string) (*CodeNote, error)        { return a.app.notes.Get(id) }
+func (a notesAPI) Create(input NoteCreateInput) (CodeNote, error) {
+	return a.app.notes.Create(input)
+}
+func (a notesAPI) Update(id string, patch NoteUpdateInput) (CodeNote, error) {
+	return a.app.notes.Update(id, patch)
+}
+func (a notesAPI) Remove(id string) error { return a.app.notes.Remove(id) }
+
+type chatAPI struct{ app *App }
+
+func (a chatAPI) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
+	return a.app.chat.Ask(ctx, req)
+}
+func (a chatAPI) Steer(ctx context.Context, sessionID, message string) (string, error) {
+	return a.app.chat.Steer(ctx, sessionID, message)
+}
+func (a chatAPI) Abort(ctx context.Context, sessionID string) error {
+	return a.app.chat.Abort(ctx, sessionID)
+}
+func (a chatAPI) ListSessions() []SessionMeta { return a.app.chat.ListSessions() }
+func (a chatAPI) ListMessages(sessionID string) []StoredMessage {
+	return a.app.chat.ListMessages(sessionID)
+}
+func (a chatAPI) Replay(sessionID string) SessionReplay { return a.app.chat.Replay(sessionID) }
+func (a chatAPI) SaveAssistant(sessionID, content string) {
+	a.app.chat.SaveAssistant(sessionID, content)
+}
+
+type lspAPI struct{ app *App }
+
+func (a lspAPI) Hover(ctx context.Context, relPath string, pos Position) (*HoverInfo, error) {
+	return a.app.lsp.Hover(ctx, relPath, pos)
+}
+func (a lspAPI) Definition(ctx context.Context, relPath string, pos Position) ([]LocationRef, error) {
+	return a.app.lsp.Definition(ctx, relPath, pos)
+}
+func (a lspAPI) References(ctx context.Context, relPath string, pos Position) ([]LocationRef, error) {
+	return a.app.lsp.References(ctx, relPath, pos)
+}
+func (a lspAPI) Diagnostics(relPath string) []DiagnosticInfo {
+	return a.app.lsp.Diagnostics(relPath)
+}
+func (a lspAPI) AllDiagnostics() []DiagnosticInfo { return a.app.lsp.AllDiagnostics() }
+
+type indexAPI struct{ app *App }
+
+func (a indexAPI) Status() IndexStats { return a.app.index.Stats() }
+
+type settingsAPI struct{ app *App }
+
+func (a settingsAPI) Theme() string { return a.app.settings.Theme() }
+func (a settingsAPI) SetTheme(ctx context.Context, theme string) (string, error) {
+	return a.app.settings.SetTheme(ctx, theme)
+}
+func (a settingsAPI) Fonts() FontConfig { return a.app.settings.Fonts() }
+func (a settingsAPI) SetFonts(patch FontConfigPatch) (FontConfig, error) {
+	return a.app.settings.SetFonts(patch)
+}
+func (a settingsAPI) MaxToolRounds() int { return a.app.settings.MaxToolRounds() }
+func (a settingsAPI) SetMaxToolRounds(rounds int) (int, error) {
+	return a.app.settings.SetMaxToolRounds(rounds)
+}
+func (a settingsAPI) LspStatus() []LspServerStatus { return a.app.settings.LspStatus() }
+func (a settingsAPI) InstallLsp(ctx context.Context, command string) InstallResult {
+	return a.app.settings.InstallLsp(ctx, command)
+}
+func (a settingsAPI) ProviderConfig() ProviderConfig { return a.app.settings.ProviderConfig() }
+func (a settingsAPI) SaveProviderConfig(ctx context.Context, patch ProviderConfigPatch) (ProviderConfig, error) {
+	return a.app.settings.SaveProviderConfig(ctx, patch)
+}
+func (a settingsAPI) TestProvider(ctx context.Context, input ProviderTestInput) TestResult {
+	return a.app.settings.TestProvider(ctx, input)
+}
+func (a settingsAPI) RebuildIndex(ctx context.Context) {
+	a.app.settings.RebuildIndex(ctx)
+}
+func (a settingsAPI) ContextProviders() []ContextProviderInfo {
+	return a.app.settings.ContextProviders()
+}
+func (a settingsAPI) SetContextProvider(id string, enabled bool) ([]ContextProviderInfo, error) {
+	return a.app.settings.SetContextProvider(id, enabled)
+}
+func (a settingsAPI) EmbeddingConfig() EmbeddingConfigView {
+	return a.app.settings.EmbeddingConfig()
+}
+func (a settingsAPI) SaveEmbeddingConfig(ctx context.Context, patch EmbeddingConfigPatch) (EmbeddingConfigView, error) {
+	return a.app.settings.SaveEmbeddingConfig(ctx, patch)
+}
+func (a settingsAPI) TestEmbedding(ctx context.Context, input EmbeddingTestInput) EmbeddingTestResult {
+	return a.app.settings.TestEmbedding(ctx, input)
+}
+func (a settingsAPI) RebuildEmbeddings(ctx context.Context) {
+	a.app.settings.RebuildEmbeddings(ctx)
+}
+
+// Bindables returns the services to bind (names correspond to the legacy preload API).
+type Bindable struct {
+	Name    string
+	Service any
+}
+
+func (a *App) Bindables() []Bindable {
+	return []Bindable{
+		{"Workspace", workspaceAPI{a}},
+		{"Notes", notesAPI{a}},
+		{"Chat", chatAPI{a}},
+		{"Lsp", lspAPI{a}},
+		{"Index", indexAPI{a}},
+		{"Settings", settingsAPI{a}},
+		{"Fonts", a.fonts},
+	}
+}

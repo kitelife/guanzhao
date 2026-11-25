@@ -1,7 +1,9 @@
 /**
- * 全局状态（zustand）—— 工作区 / 当前文件 / 符号 / 对话。
+ * Global state (zustand): workspace / current file / symbols / conversation.
  */
 import { create } from "zustand";
+import { applyTheme, cachedTheme, normalizeTheme, type Theme } from "./theme";
+import { applyFonts, cachedFonts, normalizeFonts, type FontSettings } from "./fonts";
 import type {
   AskScope,
   ChatStreamEvent,
@@ -16,12 +18,29 @@ import type {
   TextDocument,
 } from "@guanzhao/protocol";
 
+export interface ChatToolRun {
+  name: string;
+  state: "running" | "ok" | "error";
+  startedAt: number;
+  endedAt?: number;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
-  tools?: string[];
+  /** Model thinking stream (only set during streaming/replay) */
+  thinking?: string;
+  toolRuns?: ChatToolRun[];
   error?: boolean;
-  /** 该问答的原始问题与代码锚点（"存为笔记"用） */
+  /** Whether this turn was aborted by the user */
+  aborted?: boolean;
+  /** Turn start/end timestamps and duration (for the waiting indicator and completion state) */
+  startedAt?: number;
+  finishedAt?: number;
+  durationMs?: number;
+  /** Time of the last stream event: tells "still generating" apart from "stuck" */
+  lastEventAt?: number;
+  /** Original question and code anchor for this Q&A (used by "save as note") */
   question?: string;
   anchor?: NoteAnchor;
 }
@@ -32,7 +51,7 @@ export interface NoteDraft {
   anchor?: NoteAnchor;
   title: string;
   body: string;
-  /** 逗号分隔的标签输入 */
+  /** Comma-separated tag input */
   tags: string;
   question?: string;
   answer?: string;
@@ -41,7 +60,7 @@ export interface NoteDraft {
 interface AppState {
   rootPath: string | null;
   rootName: string | null;
-  /** relPath -> 子节点 */
+  /** relPath -> child nodes */
   treeCache: Record<string, FileNode[]>;
   expanded: Record<string, boolean>;
   currentDoc: TextDocument | null;
@@ -55,22 +74,27 @@ interface AppState {
   indexProgress: IndexProgressEvent | null;
   indexDone: boolean;
   diagnosticsByPath: Record<string, DiagnosticInfo[]>;
-  /** 引用跳转请求：打开文件后 reveal 并高亮 */
+  /** Reference jump request: reveal and highlight after opening the file */
   revealRequest: { path: string; startLine: number; endLine: number } | null;
-  /** LSP 查找引用结果（右栏“引用”标签） */
+  /** LSP find-references results ("References" tab in the right pane) */
   references: LocationRef[] | null;
   referencesFor: { path: string; line: number } | null;
-  /** 当前对话所属会话（首问后由主进程返回，后续提问复用） */
+  /** Session owning the current conversation (returned by the main process after the first
+   * question, reused by subsequent ones) */
   currentSessionId: string | null;
   notes: CodeNote[];
   noteDraft: NoteDraft | null;
+  theme: Theme;
+  fonts: FontSettings;
+  /** Monaco render status (for settings diagnostics): "" | "ok" | "failed: …" */
+  monacoStatus: string;
 
   openWorkspace: () => Promise<void>;
   loadTree: (relPath: string) => Promise<void>;
   toggleDir: (relPath: string) => Promise<void>;
   openFile: (relPath: string) => Promise<void>;
   openFileAt: (relPath: string, startLine: number, endLine: number) => Promise<void>;
-  /** 若目标文件已打开则只做 reveal（避免重读文件、丢失滚动位置） */
+  /** If the target file is already open, only reveal (avoids re-reading it and losing scroll) */
   revealAt: (relPath: string, startLine: number, endLine: number) => void;
   refreshSymbols: () => Promise<void>;
   setSelection: (range: Range | null) => void;
@@ -81,7 +105,7 @@ interface AppState {
   findReferences: (relPath: string, position: { line: number; column: number }) => Promise<void>;
   clearReferences: () => void;
   newConversation: () => void;
-  /** 从历史回放恢复会话：后续提问复用该 pi 会话上下文 */
+  /** Restore a session from history replay: later questions reuse that pi session context */
   resumeSession: (sessionId: string, messages: ChatMessage[]) => void;
   handleStreamEvent: (e: ChatStreamEvent) => void;
   handleIndexProgress: (p: IndexProgressEvent) => void;
@@ -95,6 +119,11 @@ interface AppState {
   cancelNoteDraft: () => void;
   saveNoteDraft: () => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
+  setTheme: (theme: Theme) => void;
+  syncTheme: () => Promise<void>;
+  saveFonts: (fonts: FontSettings) => Promise<void>;
+  syncFonts: () => Promise<void>;
+  setMonacoStatus: (status: string) => void;
 }
 
 function findEnclosing(symbols: SymbolNode[], range: Range): SymbolNode | null {
@@ -124,7 +153,7 @@ function findById(nodes: SymbolNode[], id: string): SymbolNode | null {
   return null;
 }
 
-/** 提问作用域 → 笔记锚点（项目级作用域无锚点） */
+/** Ask scope -> note anchor (project scope has no anchor) */
 function anchorFromScope(
   scope: AskScope,
   symbols: SymbolNode[],
@@ -177,6 +206,9 @@ export const useApp = create<AppState>((set, get) => ({
   currentSessionId: null,
   notes: [],
   noteDraft: null,
+  theme: cachedTheme(),
+  fonts: cachedFonts(),
+  monacoStatus: "",
 
   openWorkspace: async () => {
     try {
@@ -221,7 +253,8 @@ export const useApp = create<AppState>((set, get) => ({
       set({ currentDoc: doc, selection: null, cursorLine: 0, lastError: null });
       await get().refreshSymbols();
     } catch (err) {
-      // 引用可能是模型幻觉或文件已删除：给出可见提示，而不是未捕获的 rejection
+      // The reference may be a model hallucination or a deleted file: surface a visible
+      // error instead of an unhandled rejection
       set({ lastError: `无法打开 ${relPath}：${(err as Error).message}` });
     }
   },
@@ -276,9 +309,23 @@ export const useApp = create<AppState>((set, get) => ({
         end: { line: get().cursorLine, column: 0 },
       });
       if (sym && (sym.kind === "function" || sym.kind === "method")) {
-        scope = { type: "function", path: currentDoc.path, symbolId: sym.id };
+        scope = {
+          type: "function",
+          path: currentDoc.path,
+          symbolId: sym.id,
+          range: sym.fullRange,
+          signature: sym.signature,
+          name: sym.name,
+        };
       } else if (sym && (sym.kind === "class" || sym.kind === "interface" || sym.kind === "struct")) {
-        scope = { type: "class", path: currentDoc.path, symbolId: sym.id };
+        scope = {
+          type: "class",
+          path: currentDoc.path,
+          symbolId: sym.id,
+          range: sym.fullRange,
+          signature: sym.signature,
+          name: sym.name,
+        };
       } else {
         scope = { type: "file", path: currentDoc.path };
       }
@@ -286,11 +333,20 @@ export const useApp = create<AppState>((set, get) => ({
 
     const anchor = anchorFromScope(scope, currentSymbols, currentDoc);
     const sessionId = get().currentSessionId ?? undefined;
+    const now = Date.now();
     set({
       messages: [
         ...messages,
         { role: "user", content: question, question, anchor },
-        { role: "assistant", content: "", question, anchor },
+        {
+          role: "assistant",
+          content: "",
+          question,
+          anchor,
+          startedAt: now,
+          lastEventAt: now,
+          toolRuns: [],
+        },
       ],
       streaming: true,
       lastError: null,
@@ -299,7 +355,8 @@ export const useApp = create<AppState>((set, get) => ({
       const result = await window.guanzhao.chat.ask({ sessionId, scope, question });
       set({ currentSessionId: result.sessionId });
     } catch (err) {
-      // 主进程已把错误事件推给渲染端时这里可能重复；只补空助手消息的兜底提示
+      // The main process may already push an error event to the renderer, so this can
+      // duplicate; only fill in a fallback notice for an empty assistant message
       set((s) => {
         const next = [...s.messages];
         const last = next[next.length - 1];
@@ -352,25 +409,50 @@ export const useApp = create<AppState>((set, get) => ({
     if (!last || last.role !== "assistant") return;
     const clone = [...messages];
     const updated: ChatMessage = { ...last };
+    const now = Date.now();
     switch (e.kind) {
       case "text_delta":
         updated.content += e.delta;
+        updated.lastEventAt = now;
+        break;
+      case "thinking_delta":
+        updated.thinking = (updated.thinking ?? "") + e.delta;
+        updated.lastEventAt = now;
         break;
       case "tool_start":
-        updated.tools = [...(updated.tools ?? []), e.toolName];
+        updated.toolRuns = [
+          ...(updated.toolRuns ?? []),
+          { name: e.toolName, state: "running", startedAt: now },
+        ];
+        updated.lastEventAt = now;
         break;
-      case "tool_end":
+      case "tool_end": {
+        const runs = [...(updated.toolRuns ?? [])];
+        for (let i = runs.length - 1; i >= 0; i--) {
+          if (runs[i].state === "running" && runs[i].name === e.toolName) {
+            runs[i] = { ...runs[i], state: e.ok ? "ok" : "error", endedAt: now };
+            break;
+          }
+        }
+        updated.toolRuns = runs;
+        updated.lastEventAt = now;
         break;
-      case "settled":
+      }
+      case "settled": {
         if (e.aborted && !updated.content.trim()) updated.content = "（已中止）";
+        updated.aborted = e.aborted;
+        updated.finishedAt = now;
+        updated.durationMs = now - (updated.startedAt ?? now);
         set({ messages: [...clone.slice(0, -1), updated], streaming: false });
         if (updated.content.trim()) {
           void window.guanzhao.chat.saveAssistant(e.sessionId, updated.content);
         }
         return;
+      }
       case "error":
         updated.content += `\n\n> ⚠️ ${e.message}`;
         updated.error = true;
+        updated.lastEventAt = now;
         break;
     }
     clone[clone.length - 1] = updated;
@@ -379,16 +461,18 @@ export const useApp = create<AppState>((set, get) => ({
 
   handleIndexProgress: (p) => {
     if (p.error) {
-      // lexical / vector 阶段都可能失败，统一提示（不改变已就绪的 indexDone 状态）
+      // Either the lexical or vector phase can fail; report uniformly (leaves an
+      // already-ready indexDone state untouched)
       set({ indexProgress: p, lastError: `索引失败：${p.error}` });
       return;
     }
-    // indexDone 只表示词法索引就绪；向量阶段单独展示
+    // indexDone only means the lexical index is ready; the vector phase is shown separately
     if (p.phase === "vector") {
       set({ indexProgress: p });
       return;
     }
-    const done = p.total > 0 && p.done >= p.total;
+    // An empty project (total=0) also counts as indexing complete
+    const done = p.total === 0 || p.done >= p.total;
     set({ indexProgress: p, indexDone: done });
   },
 
@@ -518,4 +602,44 @@ export const useApp = create<AppState>((set, get) => ({
       set({ lastError: (err as Error).message });
     }
   },
+
+  setTheme: (theme) => {
+    applyTheme(theme);
+    set({ theme });
+    void window.guanzhao.settings.setTheme(theme).catch(() => undefined);
+  },
+
+  syncTheme: async () => {
+    try {
+      const theme = normalizeTheme(await window.guanzhao.settings.theme());
+      applyTheme(theme);
+      set({ theme });
+    } catch {
+      /* keep the cached value */
+    }
+  },
+
+  saveFonts: async (fonts) => {
+    const saved = normalizeFonts(
+      await window.guanzhao.settings.saveFonts({
+        english: fonts.english,
+        chinese: fonts.chinese,
+        size: fonts.size,
+      }),
+    );
+    applyFonts(saved);
+    set({ fonts: saved });
+  },
+
+  syncFonts: async () => {
+    try {
+      const fonts = normalizeFonts(await window.guanzhao.settings.fonts());
+      applyFonts(fonts);
+      set({ fonts });
+    } catch {
+      /* keep the cached value */
+    }
+  },
+
+  setMonacoStatus: (status) => set({ monacoStatus: status }),
 }));

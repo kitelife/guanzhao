@@ -1,5 +1,5 @@
 /**
- * 笔记编辑器（M4）：新建/编辑笔记，支持代码锚点与 AI 问答来源。
+ * Note editor (M4): create/edit notes with code anchors and AI Q&A provenance.
  */
 import { useApp } from "../stores";
 

@@ -2,22 +2,26 @@
   "name": "guanzhao",
   "version": "0.1.0",
   "private": true,
-  "description": "代码辅助阅读工具 — 针对项目/文件/类/函数/代码块向大模型提问的桌面应用",
+  "description": "代码辅助阅读工具 — 针对项目/文件/类/函数/代码块向大模型提问的桌面应用（mygo）",
   "type": "module",
-  "engines": {
-    "node": ">=22.19"
-  },
   "scripts": {
-    "dev": "pnpm --filter @guanzhao/desktop dev",
-    "build": "pnpm -r --filter './packages/*' build && pnpm --filter @guanzhao/desktop build",
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "dev": "bun run --filter @guanzhao/desktop dev",
+    "build": "bun run --filter @guanzhao/desktop build",
+    "typecheck": "bun run --filter @guanzhao/desktop typecheck && cd apps/desktop && go vet ./...",
+    "test": "bun run --filter @guanzhao/desktop test"
   },
   "devDependencies": {
     "typescript": "^5.9.0"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": ["esbuild"]
+  "packageManager": "bun@1.4.5",
+  "dependencies": {
+    "katex": "^0.19.1",
+    "pele": "^1.13.0",
+    "remark-gfm": "^4.0.1"
   },
-  "packageManager": "pnpm@10.34.9"
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "trustedDependencies": ["esbuild"]
 }

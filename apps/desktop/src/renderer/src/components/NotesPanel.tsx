@@ -1,5 +1,5 @@
 /**
- * 笔记面板（M4）：浏览/编辑/删除项目侧笔记，点击跳转到锚点代码。
+ * Notes panel (M4): browse/edit/delete project notes; clicking one jumps to its anchor code.
  */
 import { useMemo, useState } from "react";
 import type { CodeNote } from "@guanzhao/protocol";

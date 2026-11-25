@@ -1,13 +1,14 @@
 /**
- * 语言注册表：新增语言 = 加一条数据，核心代码零改动（设计文档附录 A）。
- * treesitterGrammar 对应 tree-sitter-wasms 中的 wasm 名；lsp 为 M2 接入预留。
+ * Language registry: adding a language = adding one data entry, with zero changes to core code
+ * (design doc appendix A).
+ * treesitterGrammar is the wasm name in tree-sitter-wasms; lsp is reserved for M2 integration.
  */
 
 export interface LspConfig {
-  /** server 启动命令（PATH 中解析或绝对路径） */
+  /** Server startup command (resolved from PATH or an absolute path) */
   command: string;
   args: string[];
-  /** 自定义命令覆盖键（设置页用） */
+  /** Custom command override key (used by the settings page) */
   overrideKey: string;
 }
 
@@ -15,12 +16,12 @@ export interface LanguageEntry {
   id: string;
   displayName: string;
   extensions: string[];
-  /** web-tree-sitter 的 grammar 名（tree-sitter-wasms 包内） */
+  /** web-tree-sitter grammar name (inside the tree-sitter-wasms package) */
   treesitterGrammar: string;
-  /** 对应 monaco 语言 id */
+  /** Corresponding monaco language id */
   monacoId: string;
   lsp?: LspConfig;
-  /** 提问作用域提取是否可用（class/function 粒度） */
+  /** Whether ask-scope extraction is available (class/function granularity) */
   symbolScopes: boolean;
 }
 

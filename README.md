@@ -5,172 +5,150 @@
 
 ## 技术栈
 
-- **Electron 45 + TypeScript + React 19**（electron-vite 6 / Vite 8）
-- **Monaco Editor**：只读代码视图（高亮/折叠/minimap）
-- **tree-sitter（web-tree-sitter 0.25.10 + tree-sitter-wasms）**：多语言符号提取、大纲、作用域定位
-- **[Pi](https://github.com/earendil-works/pi)**（`@earendil-works/pi-coding-agent`）：agent/chat 底座
-  （统一多 Provider LLM API、agent loop、会话持久化，经 `RpcClient` 以 RPC 子进程集成）
+- **[mygo](https://github.com/egoist/mygo)**（Go，纯 Go 无 cgo）：窗口、菜单、文件系统、
+  文件监听、系统钥匙串、LSP 子进程 —— 单二进制、系统 WebView，不内嵌 Chromium/Node。
+- **Go 后端 + React 19 / TypeScript 前端**（Vite 8）：前后端通过 mygo 的**类型化绑定**
+  （`mygo generate` 生成 `src/renderer/src/mygo.ts`）通信；`window.guanzhao` 契约由
+  `src/renderer/src/bridge.ts` 适配，React 组件保持原样。
+- **Monaco Editor**：只读代码视图（高亮/折叠/minimap）。
+- **tree-sitter（web-tree-sitter 0.25.10 + tree-sitter-wasms）**：运行在**渲染进程**，
+  负责精确大纲与光标作用域；索引侧的符号由 Go 侧启发式提取。
+- **Go 原生 LLM 客户端**：直接对接 **Anthropic Messages API** 与 **OpenAI 兼容
+  Chat Completions**（OpenAI / Ollama / LM Studio / 各类网关），流式文本 + 工具调用；
+  **不依赖外部 pi / Node / CLI**。模型、端点与 API Key 在设置页配置，密钥存系统钥匙串。
+
+> 从 Electron 迁移而来：原 Electron 安装包约 400MB（asar 156MB + Chromium/Node）；
+> 现在 macOS `.app` 约 **49MB**（含 25MB tree-sitter 语法与 Monaco 前端），无原生依赖、
+> 无外部运行时依赖。
 
 ## 目录结构
 
 ```
-apps/desktop/          Electron 应用（main / preload / renderer）
-packages/protocol/     共享领域类型与 IPC 契约（zod）
-packages/lang-registry/ 语言注册表（附录 A 的代码化，新增语言 = 加一条数据）
-packages/treesitter/   统一符号提取（跨语言）
-packages/shared/       工具函数（token 估算 / 截断 / id）
-docs/                  设计文档
+apps/desktop/
+  main.go                mygo 入口（绑定服务；可选 `mcp` 子命令）
+  internal/app/          Go 后端：workspace / index / chat+llm / tools / lsp / notes / prefs / settings
+  src/renderer/          React UI（Monaco、对话、大纲、设置）
+    src/bridge.ts        window.guanzhao ← mygo 生成的类型化客户端
+    src/outline.ts       渲染进程 tree-sitter 大纲
+    src/mygo.ts          `mygo generate` 产物（勿手改）
+  public/wasm/           tree-sitter 运行时与语法（由 scripts/sync-wasm.mjs 生成）
+  resources/             应用图标
+  mygo.config.ts         mygo 配置（名称/标识/前端构建/输出目录）
+packages/protocol/       共享领域类型（zod）
+packages/lang-registry/  语言注册表（新增语言 = 加一条数据）
+packages/shared/         工具函数（token 估算 / 截断 / id；浏览器可用）
+docs/                    设计文档
 ```
 
 ## 开发
 
-要求 Node ≥ 22.19（推荐 22 LTS）。
+要求：**Go ≥ 1.27.3**、**Bun ≥ 1.4**（前端工具链与 workspace 脚本）。
 
 ```bash
-pnpm install          # 首次安装（Electron 二进制在首次 dev 时自动下载）
-pnpm dev              # 启动开发模式
-pnpm typecheck        # 全仓类型检查
-pnpm test             # 测试
-pnpm build            # 构建（末尾校验 preload 契约）
+bun install           # 首次安装（mygo-cli / mygo-runtime / Vite / Monaco / tree-sitter）
+bun run dev           # mygo dev：启动 Vite + 构建并运行开发版应用（Go 改动自动重启）
+bun run typecheck     # 渲染端 tsc + go vet
+bun run test          # Go 单元/集成测试（索引、符号、忽略规则、LLM 流式、工具循环、回放）
+bun run build         # mygo build：前端嵌入二进制 → build/darwin-arm64/观照.app
 ```
 
-> **换机器 / 换 CPU 架构（含在容器或虚拟机里装过的 node_modules）必须重装依赖**：
-> `rollup` / `rolldown` / `esbuild` 都是平台相关的原生包，直接复用会报
-> "Cannot find module @rollup/rollup-darwin-arm64" 或 "installed esbuild for another platform"。
->
-> ```bash
-> rm -rf node_modules apps/*/node_modules packages/*/node_modules
-> pnpm install
-> ```
->
-> Electron 45 起没有 postinstall，二进制由 `pnpm dev` 前置脚本
-> `apps/desktop/scripts/ensure-electron.mjs` 检查并自动下载；也可手动执行
-> `node apps/desktop/node_modules/electron/install.js`。国内网络可设
-> `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 后重试。
+`mygo build` 在 macOS 上会继续生成 dmg；受限环境（无 `hdiutil` 权限）可加
+`-skip-dmg` 只出 `.app`。开发调试可直接在 `apps/desktop` 里运行
+`bun node_modules/mygo-cli/bin/mygo.js dev`。
 
-### 对话能力（Pi）
+> `public/wasm/` 由 `scripts/sync-wasm.mjs` 在 dev/build 前生成，不入库。
 
-提问走 Pi agent：首次使用需安装并配置 Pi（`pi` CLI 会被 `@earendil-works/pi-coding-agent` 一并提供，
-但 provider 凭证需自行配置）：
+### 对话能力（模型配置）
 
-```bash
-curl -fsSL https://pi.dev/install.sh | sh   # 或使用包内 CLI
-pi  # 在任意目录运行 /login 连接订阅或 API key
-```
+首次使用打开 设置 → **模型（对话）**：
 
-未配置 provider 时提问会返回错误提示，阅读/大纲/高亮功能不受影响。
+| 字段 | 说明 |
+|---|---|
+| 接口类型 | `anthropic`（Messages API）或 `openai`（Chat Completions 兼容） |
+| Endpoint | 留空使用官方地址；Ollama 填 `http://localhost:11434/v1` |
+| 模型 | 例如 `claude-sonnet-4-5` / `gpt-4.1-mini` / `qwen2.5-coder` |
+| 上下文窗口 | tokens；用于提问上下文预算（默认 128k） |
+| API Key | 存系统钥匙串；本地 Ollama 可留空 |
+
+设置页「对话行为」还可调整工具调用轮次上限（默认 16，范围 1–50）。
+
+「测试连接」会发一个最小流式请求。提问流程：
+
+1. `ContextBuilder` 按作用域组装上下文（目标代码、符号结构、Repo Map、混合检索、笔记），
+   按模型窗口裁剪并显式标注省略；
+2. Go 客户端流式请求模型，文本增量经事件推给渲染端；
+3. 模型可调用只读工具 `search_code` / `get_symbols` / `read_scope` / `project_info`
+   （最多 16 轮，可在设置页调整），结果回填后继续生成；
+4. 会话按项目归档，完整转录（文本/思考/工具调用/用量）落
+   `userData/sessions/<id>.jsonl`，历史会话可回放并「继续此会话」。
 
 ### 向量检索（可选）
 
-设置页「向量检索（Embedding）」启用后，后台会把代码块发送到 OpenAI 兼容的
-`POST <endpoint>/embeddings` 做向量化：
+设置页「向量检索（Embedding）」启用后，后台把代码块发送到 OpenAI 兼容的
+`POST <endpoint>/embeddings`：
 
 - 默认 `http://localhost:11434/v1` + `nomic-embed-text`（Ollama，可全离线）；
-- OpenAI 等云端：填 `https://api.openai.com/v1` + `text-embedding-3-small` 与 API Key；
-- 启用前请确认隐私边界：整库代码块会外发给该端点（本地 Ollama 除外）。
+- API Key 存系统钥匙串（不可用时退化为 0600 权限的 `preferences.json` 字段）；
+- 向量与索引一起写入 `userData/index/<hash>.json` 快照；词法 + 向量 RRF 融合；
+  端点不可用时静默降级为词法检索。
 
-向量存 SQLite（Float32 BLOB），检索时在内存做余弦相似度并与 FTS5 结果 RRF 融合；
-内存索引受 chunk 数（5 万）与元素总量（约 1600 万 float，≈64MB）双重上限约束，超出只覆盖最近的 chunk。
-也可用设置页「测试连接」验证端点后手动「重建向量索引」。
+## 已实现
 
-## 已实现（M1–M4）
-
-- 打开项目目录、文件树（.gitignore / 内置忽略规则过滤）
-- Monaco 只读代码视图（多语言高亮）
-- tree-sitter 结构大纲（类/接口/结构体/枚举/函数/方法，含嵌套）
+- **亮色 / 暗色主题**（默认亮色）：顶栏一键切换、设置页可选，偏好持久化；Monaco 与原生窗口外观同步
+- 打开项目目录、文件树（.gitignore / 内置忽略规则过滤）、Monaco 只读代码视图
+- 渲染进程 tree-sitter 结构大纲（类/接口/结构体/枚举/函数/方法，含嵌套）
 - 作用域提问：自动（选区 → 代码块 / 光标 → 函数 / 否则 → 文件）/ 当前文件 / 整个项目
-- Pi 集成：RPC 子进程（`RpcClient`）、流式回答、工具执行展示、`[path:start-end]` 引用**跳转到行并高亮**
-- ContextBuilder：作用域上下文组装 + token 预算截断（显式标注省略）；回答规范经 pi
-  `--append-system-prompt` 注入（prompt-spec.ts 随应用分发）
-- **LSP 管理器**（vscode-jsonrpc）：悬停、定义跳转（Ctrl+Click，走应用自己的打开流程，
-  支持跨文件）、查找引用（右键菜单 → 右侧「引用」面板）、**诊断**（编辑器 markers + 问题面板）；
-  惰性启动 + 空闲 10 分钟回收 + 崩溃指数退避重启；文件内容变化时发送 didChange；
-  注册语言自动对接对应 language server（PATH 检测，缺失静默降级）
-- **语义索引**（`node:sqlite` + FTS5）：符号表 + 代码块 + BM25/符号名混合检索，打开项目后台构建、
-  **`fs.watch` 增量更新（新增/修改重建、删除清理，mtime 未变跳过）**
-- **中文检索**：FTS 写入时追加 CJK 二元组（bigram），中文提问可命中中文注释/字符串
-  （FTS 格式版本变更会自动清空一次索引并重建）
-- **Repo Map**：符号引用度（FTS 计数，非全表扫描）+ 查询聚焦排序的项目签名级摘要（含嵌套方法），
-  按索引 revision 缓存，支撑项目级提问
-- **MCP 只读工具桥**：`search_code` / `get_symbols` / `read_scope` / `project_info`
-  以 stdio MCP server 注册进 pi；**pi 工具面收敛为只读**（`--tools read,grep,find,ls`
-  + `--exclude-tools bash,powershell,edit,write,codemode`），子进程 cwd 固定为项目根；
-  索引库位置经 pi 子进程环境变量下发，避免多项目互相覆盖全局 mcp 配置
-- **会话持久化**：会话/问答索引落 SQLite（`guanzhao.db`），历史会话浏览；消息真相源在 pi JSONL
-- **设置页**：language server 状态检测 / 一键安装（npm、go、rustup）/ 复制安装命令；pi 配置状态；
-  索引重建
-- **打包**：electron-builder 配置（macOS dmg / Windows nsis / Linux AppImage），自带图标，
-  `pnpm dist` 出未签名 `.app`、`pnpm dist:platform` 出 dmg；末尾自动校验 asar 里的
-  preload / MCP server / pi CLI / tree-sitter wasm 是否齐全
-- **笔记/标注**：选中代码 / 光标所在函数 / AI 回答一键存为笔记，落盘项目侧
-  `.guanzhao/notes.json`（随代码库共享）；右侧「笔记」标签页浏览/编辑/删除，Monaco 行号槽标记，
-  点击跳转锚点。
-- **插件化 ContextProvider**：ContextBuilder 改为「编排器 + Provider 注册表」，内置
-  `scope-code` / `symbol-structure` / `repo-map` / `project-files` / `retrieval` / `notes`；
-  设置页可逐项启停，
-  偏好持久化到 `userData/preferences.json`，超预算仍显式标注省略。新增上下文来源只需实现
-  `ContextProvider` 并注册。
-- **pi 会话隔离与完整回放**：每次新对话通过 `newSession` 获得干净上下文（多轮自动复用，
-  历史会话按路径 `switchSession`）；记录 pi JSONL 路径，历史面板解析 JSONL 完整回放
-  （文本/思考/工具调用与结果/压缩摘要 + token 用量），文件缺失时回退索引快照；
-  历史会话可「继续此会话」恢复 pi 上下文后接着提问。
-- **向量检索增强（可选）**：设置页启用 OpenAI 兼容 `/embeddings`（默认本地 Ollama
-  `http://localhost:11434/v1` + `nomic-embed-text`）；chunk 向量以 Float32 BLOB 存 SQLite，
-  内存余弦召回与词法结果 RRF 融合；模型变更自动增量重算，端点不可用时静默降级词法检索。
-  API Key 经 safeStorage 加密；MCP `search_code` 仍走词法（不持有查询 embedding 凭证）。
+- **Go 原生对话**：Anthropic / OpenAI 兼容流式、思考内容存档、工具执行展示、
+  `[path:start-end]` 引用跳转并高亮、中止（abort）与生成中补充指令（steer）
+- ContextBuilder：作用域代码、符号结构、Repo Map、项目文件树、混合检索、笔记；
+  设置页可逐项启停；按模型窗口动态预算，超预算显式标注省略
+- **LSP**（Go 实现的 JSON-RPC 客户端）：悬停、定义跳转（Cmd/Ctrl+Click 走应用打开流程）、
+  查找引用、诊断（编辑器 markers + 问题面板）；惰性启动、崩溃退避、空闲回收、切换项目重建
+- **语义索引**（纯 Go）：符号表 + 代码块 + 倒排检索（BM25 + 符号名加权 + CJK 二元组）；
+  打开项目后台构建、原生文件监听增量更新；快照落盘（`userData/index`）
+- **Repo Map**：符号引用度 + 查询聚焦排序的签名级项目摘要
+- **会话持久化与完整回放**：转录 JSONL 为真相源；历史会话可回放并继续
+- **笔记/标注**：`<项目根>/.guanzhao/notes.json`，随代码库共享；行号槽标记与跳转
+- **设置页**：模型配置/测试、language server 检测与一键安装、索引重建、
+  ContextProvider 启停、向量配置
+- **可选**：应用二进制支持 `观照 mcp`（stdio MCP server），供其它 MCP 客户端使用只读代码工具
 
-## 规划中
+## 迁移备忘（与 Electron 版的关键差异）
 
-多根工作区、Web 版（CodeMirror 轻量内核复用）、代码签名与自动更新。
+- **对话底座从 pi 换成 Go 客户端**：不再需要安装 pi / Node；多轮上下文、工具循环、
+  转录与回放均由应用自身实现。支持 Anthropic Messages API 与 OpenAI 兼容接口。
+- **索引不依赖 SQLite**：原 `node:sqlite` + FTS5 换成 Go 内存倒排索引 + JSON 快照
+  （原子 rename，写入按 3s 防抖）。索引整体常驻内存，超大项目（数万文件）的快照体积与
+  重建时间会明显高于 SQLite 版；后续可下沉到纯 Go 的嵌入式 KV/存储，接口不变。
+- **符号提取有两套**：渲染端 tree-sitter 负责 UI 精确大纲；Go 侧用「声明正则 + 括号/缩进
+  扫描」生成索引用符号（纯 Go 无 cgo）。作用域提问时渲染端把精确的
+  `range/signature/name` 随 `AskScope` 发给 Go，Go 优先使用。
+- **API Key 迁移**：Electron 的 `safeStorage` 密文无法解密，升级后需在设置页重新填写一次。
+- **旧 pi 会话**：此前 pi 写的 JSONL 不再解析；历史面板对旧会话退回索引快照（仅问题/回答，
+  无工具调用与用量回放）。新会话的转录完整保存在 `userData/sessions`。
+- **tree-sitter 在浏览器**：`web-tree-sitter` 的 wasm 与语法从 `public/wasm` 加载；
+  生产 CSP 需允许 `'wasm-unsafe-eval'`。
 
 ## 版本约束备忘
 
-- `tree-sitter-wasms` 是 `@guanzhao/treesitter` 的依赖、被打进主进程 bundle；bundle 的解析根
-  变成 `out/main`（打包后 `app.asar/out/main`），因此 wasm 目录按「require.resolve → 逐级向上
-  找 node_modules/.pnpm → app.asar/node_modules」解析；个别语法缺失（如 0.1.13 没有
-  `markdown`）只会让该文件降级为无符号索引，不再中断整体索引。
-- `web-tree-sitter` 锁定 **0.25.10**：`tree-sitter-wasms` 0.1.13 的 grammar ABI 与 0.26+ 的
-  dylink 格式不兼容（`Language.load` 抛空错误）；升级 grammar 来源前不要动这个版本。
-- `node:sqlite`（Node ≥ 22.13 内置，含 FTS5）为索引存储；Electron 45 内嵌 Node 满足。
-- LSP 集成测试用 npm 安装的 `typescript-language-server` 与 `pyright`（devDependencies），
-  真实进程端到端验证 hover/definition/references。
-- 索引构建（tree-sitter 解析 + SQLite 写入）仍在主进程执行，源码文件安全上限 5 万；
-  Worker 池下沉尚未实现，10 万文件级项目会明显卡顿。
-- 向量列 `chunk.embedding` 为 Float32 小端 BLOB；进程内余弦索引为扁平 Float32Array，
-  上限 5 万 chunk / 1600 万 float（约 64MB），超出只覆盖最近的 chunk 并标记 truncated。
-  未引入 `sqlite-vec`，避免平台二进制分发负担。
-- FTS 内容含 CJK 二元组，写入格式版本记录在 `meta.fts_version`；版本变化时自动清空索引重建一次。
-- **preload 必须是 CommonJS `out/preload/index.cjs`**：`sandbox: true` 不支持 ESM preload，
-  且只能依赖 electron 内置模块（协议常量走 `@guanzhao/protocol/ipc`，不可引入 zod）。
-  `pnpm build` 末尾的 `scripts/verify-preload.mjs` 会校验产物名/格式/依赖，不一致即构建失败。
-- `@guanzhao/*` 是 TS 源码包，必须列进 `apps/desktop/electron.vite.config.ts` 的
-  `bundledWorkspaceDeps` 打进 bundle；被 externalize 后 Electron 会去加载 `.ts` 源码并因
-  无扩展名相对导入报 `ERR_MODULE_NOT_FOUND`，`scripts/verify-preload.mjs` 会阻止这类产物。
-- 主进程 bundle 内不要声明名为 `require` 的顶层变量（Rolldown 会注入同名 CJS shim，
-  导致 `Identifier 'require' has already been declared`），改用 `nodeRequire`。
-- pi 子进程：CLI 用绝对路径（`dist/bundle/cli.js`），cwd = 项目根；子进程**始终**用 Electron
-  二进制执行（`userData/node-shim/node` + `ELECTRON_RUN_AS_NODE=1`），因为打包后 CLI 位于
-  `app.asar` 内，只有 Electron 的 asar 补丁能读，系统 node 读不了；同时也避免用户 Node 版本过旧。
+- `web-tree-sitter` 锁定 **0.25.10**：`tree-sitter-wasms` 0.1.13 的 grammar ABI 与 0.26+
+  的 dylink 格式不兼容；升级 grammar 来源前不要动这个版本。
+- `tree-sitter-wasms` 0.1.13 缺少 `markdown` 语法：该语言降级为整块文本索引
+  （`scripts/sync-wasm.mjs` 会跳过缺失语法）。
+- OpenAI 兼容端点按 `<base>/v1/chat/completions` 拼接（base 已含 `/v1` 或
+  `/chat/completions` 时不会重复）；Anthropic 按 `<base>/v1/messages`。
+- LSP 沿用 PATH 检测（`typescript-language-server` / `pyright` 等），未安装时静默降级。
+- 单文件超过 2MB 不进索引；全项目索引安全上限 5 万文件。
 
-## 打包 macOS 安装包
+## 打包
 
 ```bash
-cd /Users/xiayf/github/guanzhao
-pnpm dist            # 未签名 .app → apps/desktop/release/mac-arm64/观照.app
-pnpm dist:platform   # 未签名 dmg → apps/desktop/release/观照-0.1.0-arm64.dmg
+cd apps/desktop
+bun run build                    # → build/darwin-arm64/观照.app（≈49MB）
+bun node_modules/mygo-cli/bin/mygo.js build -skip-dmg   # 受限环境只出 .app
 ```
 
-- 产物架构默认本机架构（Apple Silicon = arm64）。要出 Intel 包：`cd apps/desktop && npx electron-builder --mac --x64`；
-  通用包：`--universal`（需要两份 Electron 分发）。
-- 包内已排除仅渲染进程使用、且被 Vite 打进 `out/renderer` 的依赖（monaco-editor / react /
-  react-dom / react-markdown / zustand），app.asar 约 156MB；剩余大头是 pi 的模型 SDK 与
-  tree-sitter 语法 wasm。
-- **未签名包**在别人机器上会被 Gatekeeper 拦截：右键 →「打开」，或
-  `xattr -dr com.apple.quarantine /Applications/观照.app`。
-- 正式分发需要 Apple Developer ID 证书 + 公证：把 `electron-builder.yml` 里的 `mac.identity: null`
-  去掉（或填证书名），并配置
-  `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID`，同时开启
-  `mac.hardenedRuntime: true` 与 `mac.notarize: true`。
-- 首次打 dmg 时 electron-builder 需要联网下载 dmg 工具与 Electron 分发；离线/受限网络可加
-  `-c.electronDist=node_modules/electron/dist` 复用本地 Electron，并设置
-  `ELECTRON_BUILDER_CACHE=/tmp/electron-builder-cache` 避开权限问题。
+- 产物架构默认本机架构；`-platform darwin/universal` 出通用包，`-platform linux/amd64`
+  `-platform windows/amd64` 可跨平台编译（纯 Go，无 cgo）。
+- 正式分发需配置 `macos.signingIdentity` 与公证（见 mygo 文档
+  `docs/distribution.md`）；当前为 ad-hoc 签名。

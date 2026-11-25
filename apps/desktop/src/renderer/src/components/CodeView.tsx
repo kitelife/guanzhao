@@ -1,28 +1,42 @@
 /**
- * Monaco 只读代码视图（设计文档 5.4）：高亮、行号、折叠、选区/光标回传。
+ * Monaco read-only code view (design doc 5.4): highlighting, line numbers, folding,
+ * selection/cursor reporting.
+ *
+ * Compatibility fallback: on some WebKit versions (especially with EditContext enabled)
+ * Monaco may be created successfully yet render nothing; when detected, switch to a
+ * plain-text view with line numbers so the code stays readable at all times.
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as monaco from "monaco-editor";
-// monaco-editor 0.58 exports 映射：'./*' → './esm/vs/*.js'
+// monaco-editor 0.58 export map: './*' → './esm/vs/*.js'
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 import { languageByPath, LANGUAGES } from "@guanzhao/lang-registry";
+import type { TextDocument } from "@guanzhao/protocol";
+import { contentFontSize, contentFontStack } from "../fonts";
 import { useApp } from "../stores";
 
-/** 相对路径（model.uri 会加前导斜杠） */
+/** Relative path (model.uri adds a leading slash) */
 function relPathOf(model: monaco.editor.ITextModel): string {
   return model.uri.path.replace(/^\//, "");
 }
 
+/** Line height scales with font size to keep the same visual density as 13px / 20px. */
+function codeLineHeight(size: number): number {
+  return Math.max(16, Math.round(size * 1.55));
+}
+
 /**
- * Monaco 侧只注册 hover。
+ * Only hover is registered on the Monaco side.
  *
- * 定义/引用**不能**用 Monaco 的 provider 实现：它要求目标文件已有 text model，
- * 而本应用按需加载文件，跨文件结果会落空（之前的实现因此只能"跳到已打开文件"）。
- * 改为 Cmd/Ctrl+Click 与右键菜单走应用自己的 openFileAt 流程（见下方 editor effect）。
+ * Definition/references **cannot** use Monaco providers: they require the target file to
+ * already have a text model, but this app loads files on demand, so cross-file results
+ * would come up empty (the earlier implementation could therefore only jump to open files).
+ * Instead, Cmd/Ctrl+Click and the context menu use the app's own openFileAt flow
+ * (see the editor effect below).
  */
 let lspProvidersRegistered = false;
 function registerLspProviders(): void {
@@ -76,11 +90,59 @@ self.MonacoEnvironment = {
   },
 };
 
+/** Reset host: Monaco treats the given element as its own root, so it must be clean before reuse */
+function resetHost(host: HTMLDivElement): void {
+  host.innerHTML = "";
+  host.removeAttribute("tabindex");
+  host.removeAttribute("data-mode-id");
+  host.className = "codeview-host";
+  host.removeAttribute("style");
+}
+
+function CodeFallback({
+  doc,
+  reason,
+  onRetry,
+}: {
+  doc: TextDocument;
+  reason: string;
+  onRetry: () => void;
+}) {
+  const lines = useMemo(() => {
+    const all = doc.text.split("\n");
+    return all.length > 5000 ? all.slice(0, 5000) : all;
+  }, [doc.text]);
+  return (
+    <div className="code-fallback">
+      <div className="code-fallback-note">
+        <span>{reason}</span>
+        {doc.text.split("\n").length > 5000 && <span>（仅显示前 5000 行）</span>}
+        <span className="spacer" />
+        <button className="ghost" onClick={onRetry}>
+          重试编辑器
+        </button>
+      </div>
+      <div className="code-fallback-scroll">
+        <pre className="code-fallback-text">
+          {lines.map((line, index) => (
+            <div className="code-fallback-line" key={index}>
+              <span className="code-fallback-ln">{index + 1}</span>
+              <span className="code-fallback-code">{line || " "}</span>
+            </div>
+          ))}
+        </pre>
+      </div>
+    </div>
+  );
+}
+
 export function CodeView() {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const decorations = useRef<string[]>([]);
   const currentDoc = useApp((s) => s.currentDoc);
+  const theme = useApp((s) => s.theme);
+  const fonts = useApp((s) => s.fonts);
   const diagnostics = useApp((s) => s.diagnosticsByPath[currentDoc?.path ?? ""]);
   const notes = useApp((s) => s.notes);
   const beginNote = useApp((s) => s.beginNoteFromSelection);
@@ -88,26 +150,71 @@ export function CodeView() {
   const clearReveal = useApp((s) => s.clearReveal);
   const setSelection = useApp((s) => s.setSelection);
   const setCursorLine = useApp((s) => s.setCursorLine);
+  const setMonacoStatus = useApp((s) => s.setMonacoStatus);
+  const [fallback, setFallback] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const fileNotes = useMemo(
     () => (currentDoc ? notes.filter((n) => n.anchor?.path === currentDoc.path) : []),
     [notes, currentDoc],
   );
 
   useEffect(() => {
+    monaco.editor.setTheme(theme === "dark" ? "vs-dark" : "vs");
+  }, [theme]);
+
+  useEffect(() => {
+    const size = contentFontSize(fonts);
+    editor.current?.updateOptions({
+      fontFamily: contentFontStack(fonts),
+      fontSize: size,
+      lineHeight: codeLineHeight(size),
+    });
+  }, [fonts]);
+
+  useEffect(() => {
     if (!host.current) return;
     registerLspProviders();
-    const ed = monaco.editor.create(host.current, {
-      readOnly: true,
-      minimap: { enabled: true },
-      glyphMargin: true,
-      fontSize: 13,
-      lineHeight: 20,
-      automaticLayout: true,
-      scrollBeyondLastLine: false,
-      renderWhitespace: "none",
-      theme: "vs-dark",
-    });
+    resetHost(host.current);
+    let ed: monaco.editor.IStandaloneCodeEditor;
+    try {
+      ed = monaco.editor.create(host.current, {
+        readOnly: true,
+        minimap: { enabled: true },
+        glyphMargin: true,
+        fontSize: contentFontSize(fonts),
+        fontFamily: contentFontStack(fonts),
+        lineHeight: codeLineHeight(contentFontSize(fonts)),
+        automaticLayout: false,
+        // On some WebKit versions (Safari 26 / WKWebView) the EditContext path
+        // prevents the editor from rendering, so force the mature textarea input channel.
+        editContext: false,
+        scrollBeyondLastLine: false,
+        renderWhitespace: "none",
+        theme: theme === "dark" ? "vs-dark" : "vs",
+      });
+    } catch (err) {
+      const message = `Monaco 初始化失败：${(err as Error).message}`;
+      setFallback(message);
+      setMonacoStatus(`failed: ${message}`);
+      return;
+    }
     editor.current = ed;
+
+    const layout = () => {
+      try {
+        ed.layout();
+      } catch {
+        /* disposed */
+      }
+    };
+    layout();
+    requestAnimationFrame(layout);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && host.current) {
+      observer = new ResizeObserver(layout);
+      observer.observe(host.current);
+    }
+    window.addEventListener("resize", layout);
 
     const selSub = ed.onDidChangeCursorSelection((e) => {
       const r = e.selection;
@@ -122,7 +229,7 @@ export function CodeView() {
     });
     const curSub = ed.onDidChangeCursorPosition((e) => setCursorLine(e.position.lineNumber - 1));
 
-    // Cmd/Ctrl+Click → 转到定义（走应用自己的打开流程，支持跨文件）
+    // Cmd/Ctrl+Click → go to definition (via the app's own open flow, cross-file aware)
     const gotoDefinition = async (model: monaco.editor.ITextModel, line: number, column: number) => {
       const defs = await window.guanzhao.lsp.definition(relPathOf(model), {
         line: line - 1,
@@ -137,7 +244,7 @@ export function CodeView() {
       const model = ed.getModel();
       const pos = e.target.position;
       if (!model || !pos) return;
-      if (useApp.getState().selection) return; // 有选区时 Cmd+Click 保留多光标语义
+      if (useApp.getState().selection) return; // with a selection, preserve Cmd+Click multi-cursor semantics
       e.event.preventDefault();
       void gotoDefinition(model, pos.lineNumber, pos.column);
     });
@@ -170,11 +277,14 @@ export function CodeView() {
     });
 
     return () => {
+      window.removeEventListener("resize", layout);
+      observer?.disconnect();
       selSub.dispose();
       curSub.dispose();
       mouseSub.dispose();
       ed.dispose();
       editor.current = null;
+      if (host.current) resetHost(host.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -184,18 +294,69 @@ export function CodeView() {
     if (!ed) return;
     if (!currentDoc) {
       ed.setModel(null);
+      setFallback(null);
       return;
     }
+    const uri = monaco.Uri.file(currentDoc.path);
+    const existing = monaco.editor.getModel(uri);
+    if (existing) existing.dispose();
     const model = monaco.editor.createModel(
       currentDoc.text,
       languageByPath(currentDoc.path)?.monacoId ?? "plaintext",
-      monaco.Uri.file(currentDoc.path),
+      uri,
     );
     ed.setModel(model);
+    ed.layout();
     return () => model.dispose();
   }, [currentDoc]);
 
-  // LSP 诊断 → Monaco markers
+  // Render verification: Monaco may "create successfully but render an empty view"
+  // (WebKit/EditContext compatibility). If .view-line is still absent after several
+  // frames, fall back to the plain-text view so the code stays visible.
+  useEffect(() => {
+    if (!currentDoc) return;
+    let cancelled = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const reason = "Monaco 未能在当前 WebView 中渲染编辑器，已切换为纯文本视图（悬停/跳转暂不可用）。";
+
+    const verify = () => {
+      if (cancelled) return;
+      const root = host.current;
+      const ed = editor.current;
+      const model = ed?.getModel();
+      const lineCount = model?.getLineCount() ?? 0;
+      const rendered = root ? root.querySelectorAll(".view-line").length : 0;
+      const viewLines = root?.querySelector<HTMLElement>(".view-lines");
+      const height = viewLines?.getBoundingClientRect().height ?? 0;
+      if (rendered > 0 && height > 0) {
+        setFallback(null);
+        setMonacoStatus("ok");
+        return;
+      }
+      if (lineCount <= 1 && height > 0) {
+        setFallback(null);
+        setMonacoStatus("ok");
+        return;
+      }
+      attempt += 1;
+      if (attempt >= 6) {
+        setFallback(reason);
+        setMonacoStatus(`failed: no view-lines after ${attempt} checks`);
+        return;
+      }
+      timer = setTimeout(verify, attempt * 250);
+    };
+    timer = setTimeout(verify, 120);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [currentDoc, retryTick, setMonacoStatus]);
+
+  // LSP diagnostics → Monaco markers
   useEffect(() => {
     const ed = editor.current;
     const model = ed?.getModel();
@@ -219,19 +380,17 @@ export function CodeView() {
     monaco.editor.setModelMarkers(model, "lsp", markers);
   }, [diagnostics, currentDoc]);
 
-  // 引用跳转：reveal 到行并高亮范围
+  // Reference jump: reveal the line and highlight the range
   useEffect(() => {
     const ed = editor.current;
     if (!ed || !revealRequest || revealRequest.path !== currentDoc?.path) return;
     const { startLine, endLine } = revealRequest;
     ed.revealLineInCenter(startLine + 1);
-    ed.setSelection(
-      new monaco.Range(startLine + 1, 1, endLine + 1, 1),
-    );
+    ed.setSelection(new monaco.Range(startLine + 1, 1, endLine + 1, 1));
     clearReveal();
   }, [revealRequest, currentDoc, clearReveal]);
 
-  // 笔记锚点 → Monaco 行装饰（行号槽图标 + 概览尺）
+  // Note anchors → Monaco line decorations (glyph margin icon + overview ruler)
   useEffect(() => {
     const ed = editor.current;
     if (!ed) return;
@@ -239,18 +398,11 @@ export function CodeView() {
       if (!n.anchor) return [];
       return [
         {
-          range: new monaco.Range(
-            n.anchor.startLine + 1,
-            1,
-            n.anchor.endLine + 1,
-            1,
-          ),
+          range: new monaco.Range(n.anchor.startLine + 1, 1, n.anchor.endLine + 1, 1),
           options: {
             isWholeLine: true,
             glyphMarginClassName: "note-glyph",
-            glyphMarginHoverMessage: {
-              value: `**${n.title}**\n\n${n.body.slice(0, 500)}`,
-            },
+            glyphMarginHoverMessage: { value: `**${n.title}**\n\n${n.body.slice(0, 500)}` },
             overviewRuler: {
               color: "#4c9aff",
               position: monaco.editor.OverviewRulerLane.Right,
@@ -262,30 +414,45 @@ export function CodeView() {
     decorations.current = ed.deltaDecorations(decorations.current, next);
   }, [fileNotes, currentDoc]);
 
-  if (!currentDoc) {
-    return (
-      <div className="panel-empty">
-        <p>选择左侧文件开始阅读</p>
-        <p className="hint">选中代码或把光标放进函数后，在右侧提问</p>
-      </div>
-    );
-  }
+  // Note: the host must always stay mounted. Monaco is created inside `useEffect(..., [])`,
+  // so an early return in the empty state (no host) means the editor is never created.
   return (
     <div className="codeview">
-      <div className="codeview-header">
-        <span className="path">{currentDoc.path}</span>
-        {currentDoc.truncated && <span className="badge">文件过大，已截断显示</span>}
-        <span className="spacer" />
-        {fileNotes.length > 0 && (
-          <span className="badge badge-note" title="当前文件笔记数">
-            {fileNotes.length} 条笔记
-          </span>
+      {currentDoc && (
+        <div className="codeview-header">
+          <span className="path">{currentDoc.path}</span>
+          {currentDoc.truncated && <span className="badge">文件过大，已截断显示</span>}
+          <span className="spacer" />
+          {fileNotes.length > 0 && (
+            <span className="badge badge-note" title="当前文件笔记数">
+              {fileNotes.length} 条笔记
+            </span>
+          )}
+          <button className="ghost" onClick={beginNote} title="选中代码或光标定位后添加笔记">
+            ＋ 笔记
+          </button>
+        </div>
+      )}
+      <div className="codeview-body">
+        <div className="codeview-host" ref={host} />
+        {!currentDoc && (
+          <div className="codeview-empty">
+            <p>选择左侧文件开始阅读</p>
+            <p className="hint">选中代码或把光标放进函数后，在右侧提问</p>
+          </div>
         )}
-        <button className="ghost" onClick={beginNote} title="选中代码或光标定位后添加笔记">
-          ＋ 笔记
-        </button>
+        {fallback && currentDoc && (
+          <CodeFallback
+            doc={currentDoc}
+            reason={fallback}
+            onRetry={() => {
+              setFallback(null);
+              editor.current?.layout();
+              setRetryTick((n) => n + 1);
+            }}
+          />
+        )}
       </div>
-      <div className="codeview-host" ref={host} />
     </div>
   );
 }

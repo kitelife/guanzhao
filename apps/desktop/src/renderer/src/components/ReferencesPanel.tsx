@@ -1,7 +1,8 @@
 /**
- * 引用面板：展示 LSP「查找引用」结果（跨文件），点击跳转到对应位置。
- * Monaco 的 reference provider 依赖目标文件已有 model，跨文件不可用，
- * 因此由本面板承载（编辑器右键菜单「查找引用」触发）。
+ * References panel: shows LSP "find references" results (cross-file); clicking one jumps
+ * to the location. Monaco's reference provider requires the target file to already have a
+ * model, so it doesn't work cross-file; this panel hosts the feature instead (triggered by
+ * the editor context menu "Find References").
  */
 import { useApp } from "../stores";
 

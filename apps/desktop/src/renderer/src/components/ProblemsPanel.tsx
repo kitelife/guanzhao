@@ -1,5 +1,5 @@
 /**
- * 问题面板：汇总 LSP 诊断，点击跳转到对应位置。
+ * Problems panel: aggregates LSP diagnostics; clicking one jumps to the location.
  */
 import { useApp } from "../stores";
 

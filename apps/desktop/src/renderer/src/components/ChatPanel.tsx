@@ -1,79 +1,26 @@
 /**
- * 对话面板：作用域选择 + 提问输入 + 流式 Markdown 渲染 + 历史会话（设计文档 5.7）。
- * M4：历史会话走 pi JSONL 完整回放（含工具/思考/压缩），回答可一键存为项目笔记。
- */
-import { useState } from "react";
-import Markdown from "react-markdown";
-import type { ReplayMessage, SessionMeta, SessionReplay } from "@guanzhao/protocol";
-import { useApp } from "../stores";
-
-/**
- * `[path:start-end]` 引用 → 可点击跳转到行并高亮。
+ * Chat panel: scope selection + question input + streaming Markdown rendering + session
+ * history (design doc 5.7).
  *
- * 两个必须注意的点：
- * 1. 只能在代码围栏外的正文里做替换 —— 否则代码块中的 `[a.ts:1-2]` 会被改写，
- *    渲染出可见的 `[...](ref:...)` 垃圾文本；
- * 2. `urlTransform` 不能直接放行任意 URL，否则模型输出的 `javascript:` 链接
- *    点击后会在渲染进程执行脚本（渲染进程持有完整 IPC 白名单）。
+ * UX goals:
+ * - While streaming, an activity strip is always present (phase + elapsed time + stall
+ *   detection), so "stuck vs. still running" is never ambiguous;
+ * - When the content is at the bottom it auto-pins; after the user scrolls up it stops
+ *   stealing scroll and offers a "back to latest" entry;
+ * - User/AI messages use different bubbles and hierarchy, and answers offer follow-up
+ *   actions such as copy and save-to-note.
  */
-const REF_PATTERN = /\[([\w./\\-]+:\d+-\d+)\]/g;
-const INLINE_CODE = /(`[^`]*`)/g;
-const SAFE_URL = /^(ref:|https?:|mailto:|#)/i;
+import { useEffect, useRef, useState } from "react";
+import type { ReplayMessage, SessionMeta, SessionReplay } from "@guanzhao/protocol";
+import { renderWithRefs } from "../markdown-render";
+import { useApp } from "../stores";
+import { ChatMessageView } from "./ChatMessageView";
 
-function linkifyRefs(markdown: string): string {
-  let inFence = false;
-  return markdown
-    .split("\n")
-    .map((line) => {
-      if (/^\s*(```|~~~)/.test(line)) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence) return line;
-      // 行内代码段保持原样
-      return line
-        .split(INLINE_CODE)
-        .map((part, i) => (i % 2 === 1 ? part : part.replace(REF_PATTERN, "[$1](ref:$1)")))
-        .join("");
-    })
-    .join("\n");
-}
-
-function renderWithRefs(content: string) {
-  return (
-    <Markdown
-      urlTransform={(url) => (SAFE_URL.test(url) ? url : "")}
-      components={{
-        a: ({ children, href }) => {
-          if (href?.startsWith("ref:")) {
-            const spec = href.slice(4);
-            const m = spec.match(/^(.+):(\d+)-(\d+)$/);
-            const jump = () => {
-              if (m) {
-                void useApp.getState().openFileAt(m[1], Number(m[2]) - 1, Number(m[3]) - 1);
-              } else {
-                void useApp.getState().openFile(spec.split(":")[0]);
-              }
-            };
-            return (
-              <span className="code-ref" title="点击跳转到源码" onClick={jump}>
-                {children}
-              </span>
-            );
-          }
-          // 外部链接交给系统浏览器（主进程 setWindowOpenHandler 已拦截）
-          return (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          );
-        },
-      }}
-    >
-      {linkifyRefs(content)}
-    </Markdown>
-  );
-}
+const SUGGESTIONS = [
+  "这段代码做了什么？",
+  "有哪些潜在的 bug 或边界问题？",
+  "解释这里的关键设计取舍",
+];
 
 function ReplayMessageView({ m }: { m: ReplayMessage }) {
   if (m.role === "toolResult") {
@@ -99,7 +46,7 @@ function ReplayMessageView({ m }: { m: ReplayMessage }) {
     );
   }
   return (
-    <div className={`msg msg-${m.role}`}>
+    <div className={`msg msg-replay msg-${m.role}`}>
       <div className="msg-role">
         {m.role === "user" ? "你" : "AI"}
         {m.model && <span className="msg-model">{m.model}</span>}
@@ -135,9 +82,36 @@ export function ChatPanel() {
   const pendingScope = useApp((s) => s.pendingScope);
   const setPendingScope = useApp((s) => s.setPendingScope);
   const [input, setInput] = useState("");
+  const composing = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<SessionMeta[]>([]);
   const [viewing, setViewing] = useState<{ session: SessionMeta; replay: SessionReplay } | null>(null);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const scrollToBottom = (smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  };
+
+  // Follow new content only while the user stays at the bottom; keep position after scrolling up.
+  useEffect(() => {
+    if (!pinnedRef.current) return;
+    const id = requestAnimationFrame(() => scrollToBottom());
+    return () => cancelAnimationFrame(id);
+  }, [messages, streaming]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinnedRef.current = distance < 56;
+    setShowJump(distance > 160);
+  };
 
   const openHistory = async () => {
     const next = !historyOpen;
@@ -169,9 +143,17 @@ export function ChatPanel() {
 
   const submit = () => {
     const q = input.trim();
-    if (!q) return;
+    if (!q || streaming) return;
     setInput("");
+    pinnedRef.current = true;
+    setShowJump(false);
     void ask(q);
+    requestAnimationFrame(() => scrollToBottom(true));
+  };
+
+  const useSuggestion = (text: string) => {
+    setInput(text);
+    inputRef.current?.focus();
   };
 
   return (
@@ -250,64 +232,87 @@ export function ChatPanel() {
           </div>
         </div>
       )}
-      <div className="chat-scroll">
+      <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll}>
         {messages.length === 0 && (
-          <div className="hint padded">
-            打开文件后提问。作用域"自动"模式：
-            <br />
-            · 有选区 → 对选中代码块提问
-            <br />
-            · 光标在函数内 → 对该函数提问
-            <br />
-            · 否则 → 对当前文件提问
+          <div className="chat-empty">
+            <h4>针对当前代码提问</h4>
+            <p>作用域「自动」：有选区 → 问选区；光标在函数内 → 问该函数；否则 → 问整个文件。</p>
+            <p>回答可以存为笔记，之后按代码位置重新找回。</p>
+            <div className="chat-suggestions">
+              {SUGGESTIONS.map((text) => (
+                <button key={text} className="suggestion" onClick={() => useSuggestion(text)}>
+                  {text}
+                </button>
+              ))}
+            </div>
           </div>
         )}
         {messages.map((m, i) => (
-          <div key={i} className={`msg msg-${m.role}`}>
-            <div className="msg-role">{m.role === "user" ? "你" : "AI"}</div>
-            <div className="msg-body">
-              {m.role === "user" ? <p>{m.content}</p> : renderWithRefs(m.content)}
-              {m.tools && m.tools.length > 0 && (
-                <div className="msg-tools">
-                  {m.tools.map((t, j) => (
-                    <span key={j} className="tool-chip">
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {m.role === "assistant" && m.content.trim() && !streaming && (
-                <div className="msg-actions">
-                  <button className="ghost" onClick={() => beginNoteFromAnswer(i)}>
-                    存为笔记
-                  </button>
-                </div>
+          <ChatMessageView
+            key={i}
+            message={m}
+            streaming={streaming && i === messages.length - 1 && m.role === "assistant"}
+            onSaveNote={
+              m.role === "assistant" && m.content.trim() && !streaming
+                ? () => beginNoteFromAnswer(i)
+                : undefined
+            }
+          />
+        ))}
+      </div>
+      {showJump && (
+        <button
+          className="jump-bottom"
+          onClick={() => {
+            pinnedRef.current = true;
+            setShowJump(false);
+            scrollToBottom(true);
+          }}
+        >
+          {streaming ? "回到最新 ↓" : "回到底部 ↓"}
+        </button>
+      )}
+      <div className="chat-composer">
+        <div className="composer-box">
+          <textarea
+            ref={inputRef}
+            rows={2}
+            placeholder="针对代码提问…"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey) return;
+              // Enter that confirms an IME candidate (e.g. Chinese input) must not send;
+              // wait for composition to end and press again.
+              if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              submit();
+            }}
+          />
+          <div className="composer-bar">
+            <span className="composer-hint">
+              {streaming ? "回答生成中，可随时停止" : "Enter 发送 · Shift+Enter 换行"}
+            </span>
+            <div className="composer-actions">
+              {streaming ? (
+                <button className="stop-button" onClick={() => void abort()} title="中止本轮回答">
+                  <span className="stop-icon" aria-hidden="true" />
+                  停止
+                </button>
+              ) : (
+                <button className="primary" disabled={!input.trim()} onClick={submit}>
+                  发送
+                </button>
               )}
             </div>
           </div>
-        ))}
-      </div>
-      <div className="chat-input">
-        <textarea
-          rows={3}
-          placeholder="针对代码提问…（Enter 发送，Shift+Enter 换行）"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-        />
-        <button className="primary" disabled={streaming} onClick={submit}>
-          {streaming ? "生成中…" : "发送"}
-        </button>
-        {streaming && (
-          <button className="ghost" onClick={() => void abort()} title="中止本轮回答">
-            停止
-          </button>
-        )}
+        </div>
       </div>
     </div>
   );

@@ -2,7 +2,13 @@ node_modules/
 dist/
 out/
 release/
+build/
+.gocache/
+.mygo/
 *.log
 .DS_Store
 .vite/
 *.tsbuildinfo
+apps/desktop/public/wasm/
+
+pi-sessions/

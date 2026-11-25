@@ -1,11 +1,36 @@
-import { useEffect, useState } from "react";
-import { ChatPanel } from "./components/ChatPanel";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { ChatColumn } from "./components/ChatColumn";
 import { CodeView } from "./components/CodeView";
-import { FileTree } from "./components/FileTree";
 import { NoteEditor } from "./components/NoteEditor";
 import { RightPanel } from "./components/RightPanel";
 import { SettingsPane } from "./components/SettingsPane";
+import { appEvents } from "./bridge";
 import { useApp } from "./stores";
+
+const CHAT_WIDTH_KEY = "guanzhao.chatWidthPct";
+const DEFAULT_CHAT_WIDTH_PCT = 20;
+const MIN_CHAT_WIDTH_PCT = 10;
+const MAX_CHAT_WIDTH_PCT = 50;
+
+function clampChatWidthPct(value: number): number {
+  return Math.min(MAX_CHAT_WIDTH_PCT, Math.max(MIN_CHAT_WIDTH_PCT, value));
+}
+
+function initialChatWidthPct(): number {
+  try {
+    const saved = Number(localStorage.getItem(CHAT_WIDTH_KEY));
+    return Number.isFinite(saved) && saved > 0
+      ? clampChatWidthPct(saved)
+      : DEFAULT_CHAT_WIDTH_PCT;
+  } catch {
+    return DEFAULT_CHAT_WIDTH_PCT;
+  }
+}
 
 export default function App() {
   const rootPath = useApp((s) => s.rootPath);
@@ -17,17 +42,79 @@ export default function App() {
   const indexProgress = useApp((s) => s.indexProgress);
   const indexDone = useApp((s) => s.indexDone);
   const lastError = useApp((s) => s.lastError);
+  const syncTheme = useApp((s) => s.syncTheme);
+  const syncFonts = useApp((s) => s.syncFonts);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const [chatWidthPct, setChatWidthPct] = useState(initialChatWidthPct);
+  const layoutRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void syncTheme();
+    void syncFonts();
+  }, [syncTheme, syncFonts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_WIDTH_KEY, String(chatWidthPct));
+    } catch {
+      /* Ignore when writes are unavailable (e.g. private mode) */
+    }
+  }, [chatWidthPct]);
+
+  const startChatResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const layout = layoutRef.current;
+    if (!layout) return;
+    event.preventDefault();
+    const rect = layout.getBoundingClientRect();
+
+    const onMove = (e: PointerEvent) => {
+      const pct = ((rect.right - e.clientX) / rect.width) * 100;
+      setChatWidthPct(clampChatWidthPct(pct));
+    };
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      document.body.classList.remove("resizing-chat");
+    };
+
+    document.body.classList.add("resizing-chat");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
+  // Capture render-time errors and surface them (for debugging WebView/Monaco compatibility)
+  useEffect(() => {
+    const onError = (event: ErrorEvent) => {
+      useApp.setState({ lastError: `渲染错误：${event.message}` });
+    };
+    const onRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      useApp.setState({
+        lastError: `未处理的异步错误：${reason instanceof Error ? reason.message : String(reason)}`,
+      });
+    };
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+    };
+  }, []);
 
   useEffect(() => {
     const unsubs = [
+      appEvents.openProject(() => void openWorkspace()),
       window.guanzhao.chat.onEvent(handleStreamEvent),
       window.guanzhao.index.onProgress(handleIndexProgress),
       window.guanzhao.lsp.onDiagnostics(handleDiagnosticsEvent),
       window.guanzhao.notes.onChanged(() => void refreshNotes()),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [handleStreamEvent, handleIndexProgress, handleDiagnosticsEvent, refreshNotes]);
+  }, [handleStreamEvent, handleIndexProgress, handleDiagnosticsEvent, refreshNotes, openWorkspace]);
 
   const vectorPhase = indexProgress?.phase === "vector";
   const vectorBusy =
@@ -60,33 +147,45 @@ export default function App() {
             {indexLabel}
           </span>
         )}
-        {rootPath ? (
+        {rootPath && (
           <span className="root-path" title={rootPath}>
             {rootPath}
           </span>
-        ) : (
-          <button className="primary" onClick={() => void openWorkspace()}>
-            打开项目目录
-          </button>
         )}
-        <button className="ghost" onClick={() => setSettingsOpen(true)}>
-          设置
+        <button
+          ref={settingsButtonRef}
+          className="ghost icon-button"
+          title="设置"
+          aria-label="设置"
+          onClick={() => setSettingsOpen(true)}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" />
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.14.37.4.68.74.88" />
+          </svg>
         </button>
       </header>
-      {settingsOpen && <SettingsPane onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsPane onClose={() => setSettingsOpen(false)} returnFocus={settingsButtonRef} />
+      )}
       {lastError && <div className="error-bar">⚠️ {lastError}</div>}
-      <div className="layout">
+      <div className="layout" ref={layoutRef}>
         <aside className="sidebar">
-          <FileTree />
+          <RightPanel />
         </aside>
         <main className="editor-area">
           <CodeView />
         </main>
-        <aside className="outline">
-          <RightPanel />
-        </aside>
-        <aside className="chat">
-          <ChatPanel />
+        <div
+          className="chat-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整提问与笔记列宽度"
+          title="拖动调整宽度"
+          onPointerDown={startChatResize}
+        />
+        <aside className="chat" style={{ width: `${chatWidthPct}%` }}>
+          <ChatColumn />
         </aside>
       </div>
       <NoteEditor />
