@@ -4,13 +4,13 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { ChatColumn } from "./components/ChatColumn";
-import { CodeView } from "./components/CodeView";
-import { NoteEditor } from "./components/NoteEditor";
-import { RightPanel } from "./components/RightPanel";
-import { SettingsPane } from "./components/SettingsPane";
-import { appEvents } from "./bridge";
-import { useApp } from "./stores";
+import { ChatColumn } from "./components/chat/ChatColumn";
+import { CodeView } from "./components/code/CodeView";
+import { NoteEditor } from "./components/notes/NoteEditor";
+import { RightPanel } from "./components/layout/RightPanel";
+import { SettingsPane } from "./components/settings/SettingsPane";
+import { appEvents } from "./api/bridge";
+import { useApp } from "./stores/app";
 
 const CHAT_WIDTH_KEY = "guanzhao.chatWidthPct";
 const DEFAULT_CHAT_WIDTH_PCT = 20;

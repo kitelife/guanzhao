@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"dev.guanzhao.app/desktop/internal/index"
+	"dev.guanzhao.app/desktop/internal/symbols"
 	"sort"
 	"strings"
 	"time"
@@ -72,7 +74,7 @@ func (b *contextBuilder) symbols(relPath string) []indexSymbol {
 	if list, ok := b.symbolsFor[relPath]; ok {
 		return list
 	}
-	list := b.index.symbolsInFile(relPath)
+	list := b.index.SymbolsInFile(relPath)
 	b.symbolsFor[relPath] = list
 	return list
 }
@@ -172,7 +174,7 @@ func (b *contextBuilder) scopeCode(scope AskScope) []contextSection {
 		}}
 	}
 	title := "目标函数"
-	if scope.Type == "class" || classKinds[kind] {
+	if scope.Type == "class" || symbols.IsClassKind(kind) {
 		title = "目标类/结构"
 	}
 	if signature != "" {
@@ -234,7 +236,7 @@ func (b *contextBuilder) structure(scope AskScope) []contextSection {
 			break
 		}
 	}
-	if parent == nil || !classKinds[parent.Kind] {
+	if parent == nil || !symbols.IsClassKind(parent.Kind) {
 		return nil
 	}
 	out := []contextSection{{id: "structure:parent", title: "所属类签名", content: fenced(parent.Signature), priority: 80}}
@@ -381,7 +383,7 @@ func (b *contextBuilder) pickNotes(scope AskScope) []CodeNote {
 		if scope.Range == nil {
 			return nil
 		}
-		list := b.notes.notesForRange(scope.Path, scope.Range.Start.Line, scope.Range.End.Line)
+		list := b.notes.NotesForRange(scope.Path, scope.Range.Start.Line, scope.Range.End.Line)
 		if len(list) > 8 {
 			list = list[:8]
 		}
@@ -391,7 +393,7 @@ func (b *contextBuilder) pickNotes(scope AskScope) []CodeNote {
 	if sym == nil {
 		return nil
 	}
-	list := b.notes.notesForRange(scope.Path, sym.StartLine, sym.EndLine)
+	list := b.notes.NotesForRange(scope.Path, sym.StartLine, sym.EndLine)
 	if len(list) > 8 {
 		list = list[:8]
 	}
@@ -403,7 +405,7 @@ func budgetSections(sections []contextSection, budget int) []string {
 	used := 0
 	for i, section := range sections {
 		text := renderSection(section)
-		cost := estimateTokens(text)
+		cost := index.EstimateTokens(text)
 		if used+cost <= budget {
 			kept = append(kept, text)
 			used += cost
@@ -434,7 +436,7 @@ func truncateLines(text string, budget int) string {
 	out := []string{}
 	used, omitted := 0, 0
 	for _, line := range lines {
-		cost := estimateTokens(line) + 1
+		cost := index.EstimateTokens(line) + 1
 		if used+cost > budget {
 			omitted++
 			continue

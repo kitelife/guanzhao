@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"dev.guanzhao.app/desktop/internal/codetool"
+	"dev.guanzhao.app/desktop/internal/ids"
+	"dev.guanzhao.app/desktop/internal/llm"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +55,7 @@ type Chat struct {
 }
 
 func NewChat(app *App, store *chatStore, logs *sessionLog) *Chat {
-	return &Chat{app: app, store: store, logs: logs, engine: NewLLMEngine(), runs: map[string]*chatRun{}}
+	return &Chat{app: app, store: store, logs: logs, engine: llm.NewEngine(), runs: map[string]*chatRun{}}
 }
 
 // SetEmitter injects the event sink (App broadcasts events to windows).
@@ -115,7 +118,7 @@ func (c *Chat) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
 	}
 	sessionID := req.SessionID
 	if sessionID == "" {
-		sessionID = newID()
+		sessionID = ids.New()
 	}
 	contextText, _ := c.app.BuildContext(req.Scope, question, BudgetForWindow(cfg.ContextWindow))
 
@@ -167,7 +170,7 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 			return
 		}
 		var text, thinking strings.Builder
-		calls, usage, err := c.engine.Stream(ctx, cfg, apiKey, system, history, codeToolSpecs(), StreamCallbacks{
+		calls, usage, err := c.engine.Stream(ctx, cfg, apiKey, system, history, codetool.Specs(), StreamCallbacks{
 			OnText: func(delta string) {
 				text.WriteString(delta)
 				c.send(ChatStreamEvent{Kind: "text_delta", SessionID: sessionID, Delta: delta})
@@ -212,7 +215,7 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 			if strings.TrimSpace(call.Arguments) != "" {
 				_ = json.Unmarshal([]byte(call.Arguments), &args)
 			}
-			result, isError := runCodeTool(c.app.index, c.app.workspace.Root(), call.Name, args)
+			result, isError := codetool.Run(c.app.index, c.app.workspace.Root(), call.Name, args)
 			c.send(ChatStreamEvent{Kind: "tool_end", SessionID: sessionID, ToolName: call.Name, OK: !isError})
 			history = append(history, LLMMessage{
 				Role: "tool", Text: result, ToolResultID: call.ID,

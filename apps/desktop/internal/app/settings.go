@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
+	"dev.guanzhao.app/desktop/internal/embedding"
+	"dev.guanzhao.app/desktop/internal/llm"
+	"dev.guanzhao.app/desktop/internal/symbols"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -37,15 +40,17 @@ type Settings struct {
 	app *App
 }
 
-// LspStatus returns detection results for each language server. Several languages may share
-// one server (C/C++ → clangd, TypeScript/JavaScript → tsserver), so rows are grouped by
-// command and a row is active when any of its languages has a live session.
-func (s *Settings) LspStatus() []LspServerStatus {
-	running := s.app.lsp.Status()
+// LspStatus returns detection results for each language server.
+func (s *Settings) LspStatus() []LspServerStatus { return lspStatusRows(s.app.lsp.Status()) }
+
+// lspStatusRows groups languages by server command (C/C++ → clangd,
+// TypeScript/JavaScript → tsserver); a row is active when any of its languages has a
+// live session.
+func lspStatusRows(running map[string]bool) []LspServerStatus {
 	order := []string{}
 	languageIDs := map[string][]string{}
 	names := map[string][]string{}
-	for _, entry := range Languages {
+	for _, entry := range symbols.Languages {
 		if entry.LSP == nil {
 			continue
 		}
@@ -113,7 +118,7 @@ func (s *Settings) SetTheme(ctx context.Context, theme string) (string, error) {
 	mygo.Theme.SetSource(themeSource(theme))
 	if win := mygo.CallerWindow(ctx); win != nil {
 		color := "#f6f7f9"
-		if theme == themeDark {
+		if theme == ThemeDark {
 			color = "#111418"
 		}
 		_ = win.SetBackgroundColor(color)
@@ -171,7 +176,7 @@ func (s *Settings) TestProvider(ctx context.Context, input ProviderTestInput) Te
 	if strings.TrimSpace(input.APIKey) != "" {
 		key = strings.TrimSpace(input.APIKey)
 	}
-	return RunProviderTest(prefs, key)
+	return llm.RunProviderTest(prefs, key)
 }
 
 // RebuildIndex fully rebuilds the index (lexical + vector).
@@ -226,7 +231,7 @@ func (s *Settings) EmbeddingConfig() EmbeddingConfigView {
 		IndexedChunks: stats.Vectors, TotalChunks: stats.Chunks, Building: stats.BuildingVectors,
 		RuntimePath: prefs.RuntimePath, ModelPath: prefs.ModelPath, ManifestPath: prefs.ManifestPath,
 	}
-	if prefs.Mode == embeddingModeManagedLocal {
+	if prefs.Mode == ModeManagedLocal {
 		if manager := s.app.embeddingManager(); manager != nil {
 			status := manager.Status()
 			view.Model = status.Model
@@ -249,7 +254,7 @@ func (s *Settings) SaveEmbeddingConfig(ctx context.Context, patch EmbeddingConfi
 	embedder := activeEmbedder(s.app, prefs, apiKey)
 	s.app.index.SetEmbedder(embedder)
 	if embedder == nil {
-		s.app.index.clearVectors()
+		s.app.index.ClearVectors()
 	} else {
 		go s.app.rebuildVectors()
 	}
@@ -263,7 +268,7 @@ func (s *Settings) TestEmbedding(ctx context.Context, input EmbeddingTestInput) 
 	if strings.TrimSpace(input.Mode) != "" {
 		mode = strings.TrimSpace(input.Mode)
 	}
-	if mode == embeddingModeManagedLocal {
+	if mode == ModeManagedLocal {
 		return s.testManagedEmbedding(ctx)
 	}
 	endpoint, model, key := prefs.Endpoint, prefs.Model, savedKey
@@ -276,7 +281,7 @@ func (s *Settings) TestEmbedding(ctx context.Context, input EmbeddingTestInput) 
 	if strings.TrimSpace(input.APIKey) != "" {
 		key = input.APIKey
 	}
-	return testEmbedding(endpoint, model, key)
+	return embedding.TestEmbedding(endpoint, model, key)
 }
 
 func (s *Settings) testManagedEmbedding(ctx context.Context) EmbeddingTestResult {
@@ -289,7 +294,7 @@ func (s *Settings) testManagedEmbedding(ctx context.Context) EmbeddingTestResult
 		return EmbeddingTestResult{OK: false, Message: err.Error()}
 	}
 	defer release()
-	client := NewLocalHTTPEmbedder(ready.BaseURL, ready.Model, 1)
+	client := embedding.NewLocalHTTPEmbedder(ready.BaseURL, ready.Model, 1)
 	if client == nil {
 		return EmbeddingTestResult{OK: false, Message: "本地 embedding 端点无效"}
 	}
@@ -311,7 +316,7 @@ func activeEmbedder(a *App, prefs EmbeddingPrefs, apiKey string) EmbeddingProvid
 	if !prefs.Enabled {
 		return nil
 	}
-	if prefs.Mode == embeddingModeManagedLocal {
+	if prefs.Mode == ModeManagedLocal {
 		if a == nil {
 			return nil
 		}
@@ -319,9 +324,9 @@ func activeEmbedder(a *App, prefs EmbeddingPrefs, apiKey string) EmbeddingProvid
 		if manager == nil {
 			return nil
 		}
-		return newManagedEmbedder(manager, prefs.BatchSize)
+		return embedding.NewManagedEmbedder(manager, prefs.BatchSize)
 	}
-	embedder := NewHTTPEmbedder(prefs.Endpoint, prefs.Model, prefs.BatchSize, apiKey)
+	embedder := embedding.NewHTTPEmbedder(prefs.Endpoint, prefs.Model, prefs.BatchSize, apiKey)
 	if embedder == nil {
 		return nil
 	}

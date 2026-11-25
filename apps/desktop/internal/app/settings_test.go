@@ -3,15 +3,8 @@ package app
 import "testing"
 
 func TestLspStatusGroupsSharedCommands(t *testing.T) {
-	lsp := NewLsp()
-	lsp.mu.Lock()
-	lsp.sessions["cpp"] = &lspSession{languageID: "cpp", conn: &lspConn{}}
-	lsp.sessions["javascript"] = &lspSession{languageID: "javascript", conn: &lspConn{}}
-	lsp.mu.Unlock()
-	settings := &Settings{app: &App{lsp: lsp}}
-
 	byCommand := map[string]LspServerStatus{}
-	for _, status := range settings.LspStatus() {
+	for _, status := range lspStatusRows(map[string]bool{"cpp": true, "javascript": true}) {
 		if _, seen := byCommand[status.Command]; seen {
 			t.Fatalf("command %q listed twice", status.Command)
 		}
@@ -26,7 +19,7 @@ func TestLspStatusGroupsSharedCommands(t *testing.T) {
 		t.Errorf("clangd display name = %q, want %q", clangd.DisplayName, "C / C++")
 	}
 	if !clangd.Active {
-		t.Error("clangd row should be active when only the cpp session is running")
+		t.Error("clangd row should be active when the cpp session is running")
 	}
 
 	tsserver, ok := byCommand["typescript-language-server"]
@@ -34,13 +27,10 @@ func TestLspStatusGroupsSharedCommands(t *testing.T) {
 		t.Fatal("typescript-language-server row missing")
 	}
 	if !tsserver.Active {
-		t.Error("tsserver row should be active when only the javascript session is running")
+		t.Error("tsserver row should be active when the javascript session is running")
 	}
 
-	lsp.mu.Lock()
-	lsp.sessions = map[string]*lspSession{}
-	lsp.mu.Unlock()
-	for _, status := range settings.LspStatus() {
+	for _, status := range lspStatusRows(nil) {
 		if status.Active {
 			t.Errorf("%s should be idle with no sessions", status.Command)
 		}

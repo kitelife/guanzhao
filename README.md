@@ -25,20 +25,42 @@
 
 ```
 apps/desktop/
-  main.go                mygo 入口（绑定服务；可选 `mcp` 子命令）
-  internal/app/          Go 后端：workspace / index / chat+llm / tools / lsp / notes / prefs / settings
-  src/renderer/          React UI（Monaco、对话、大纲、设置）
-    src/bridge.ts        window.guanzhao ← mygo 生成的类型化客户端
-    src/outline.ts       渲染进程 tree-sitter 大纲
-    src/mygo.ts          `mygo generate` 产物（勿手改）
-  public/wasm/           tree-sitter 运行时与语法（由 scripts/sync-wasm.mjs 生成）
-  resources/             应用图标
-  mygo.config.ts         mygo 配置（名称/标识/前端构建/输出目录）
-packages/protocol/       共享领域类型（zod）
-packages/lang-registry/  语言注册表（新增语言 = 加一条数据）
-packages/shared/         工具函数（token 估算 / 截断 / id；浏览器可用）
-docs/                    设计文档
+  main.go                  mygo 入口（绑定服务；可选 `mcp` 子命令）
+  go.mod                   module dev.guanzhao.app/desktop（带域名，供 mygo generate 解析文档）
+  internal/
+    model/                 跨层 DTO（JSON 契约，对应 packages/protocol）
+    workspace/             项目生命周期、文件树、忽略规则、敏感路径守卫
+    symbols/               语言注册表 + 启发式符号提取
+    index/                 符号/分块倒排索引、Repo Map、混合检索（词法 + 向量）与快照
+    embedding/             OpenAI 兼容 Embedding 客户端 + 托管本地 llama.cpp sidecar 适配
+    embedlocal/            本地 embedding 运行时下载/启动/健康检查
+    llm/                   Anthropic Messages / OpenAI 兼容 Chat Completions 流式客户端
+    lsp/                   手写 JSON-RPC LSP 客户端与会话管理
+    notes/                 阅读笔记/标注存储
+    prefs/                 preferences.json + 系统钥匙串（失败回退 0600 文件）
+    fonts/                 系统字体枚举（CoreText / 扫描）
+    codetool/              只读代码工具（search_code/get_symbols/read_scope/project_info）
+    mcpserver/             stdio MCP server（复用 codetool 与索引快照）
+    app/                   应用层：装配、绑定门面、对话编排、上下文构建、设置服务
+  src/renderer/            React UI（Monaco、对话、大纲、设置）
+    src/api/bridge.ts      window.guanzhao ← mygo 生成的类型化客户端
+    src/lib/               theme / fonts / system-fonts / tree-sitter 大纲
+    src/markdown/          react-markdown 渲染、KaTeX、SVG、embed 插件
+    src/stores/app.ts      Zustand 应用状态
+    src/components/        chat / code / files / notes / layout / settings
+    src/mygo.ts            `mygo generate` 产物（勿手改）
+  public/wasm/             tree-sitter 运行时与语法（由 scripts/sync-wasm.mjs 生成）
+  resources/               应用图标
+  mygo.config.ts           mygo 配置（名称/标识/前端构建/输出目录）
+packages/protocol/         共享领域类型（zod）
+packages/lang-registry/    语言注册表（新增语言 = 加一条数据）
+packages/shared/           工具函数（token 估算 / 截断 / id；浏览器可用）
+docs/                      设计文档与 ADR
 ```
+
+分层约定：`internal/model` 只放 DTO，不依赖任何内部包；`workspace/symbols/index/…`
+是独立领域包；`app` 负责装配与绑定，其 `aliases.go` 保留绑定层类型词汇，因此
+`mygo generate` 生成的 TypeScript 名称不变。
 
 ## 开发
 

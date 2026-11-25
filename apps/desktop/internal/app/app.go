@@ -2,13 +2,19 @@ package app
 
 import (
 	"context"
+	"dev.guanzhao.app/desktop/internal/fonts"
+	"dev.guanzhao.app/desktop/internal/index"
+	"dev.guanzhao.app/desktop/internal/lsp"
+	"dev.guanzhao.app/desktop/internal/notes"
+	"dev.guanzhao.app/desktop/internal/prefs"
+	"dev.guanzhao.app/desktop/internal/workspace"
 	"path/filepath"
 	"runtime"
 	"sync"
 
 	"github.com/egoist/mygo"
 
-	"guanzhao/desktop/internal/app/embedlocal"
+	"dev.guanzhao.app/desktop/internal/embedlocal"
 )
 
 var (
@@ -41,13 +47,13 @@ type App struct {
 func New() *App {
 	userData, _ := mygo.App.Path(mygo.PathUserData)
 	a := &App{userData: userData}
-	a.workspace = NewWorkspace()
-	a.notes = NewNotes(func() { _ = notesChangedEvent.Broadcast(true) })
-	a.prefs = NewPreferences(userData)
-	a.index = NewIndex(a.workspace)
-	a.lsp = NewLsp()
+	a.workspace = workspace.New()
+	a.notes = notes.New(func() { _ = notesChangedEvent.Broadcast(true) })
+	a.prefs = prefs.New(userData)
+	a.index = index.New(a.workspace)
+	a.lsp = lsp.New()
 	a.settings = &Settings{app: a}
-	a.fonts = NewFonts()
+	a.fonts = fonts.New()
 
 	a.chat = NewChat(a, newChatStore(userData), newSessionLog(filepath.Join(userData, "sessions")))
 	a.chat.SetEmitter(func(event ChatStreamEvent) { _ = chatEvent.Broadcast(event) })
@@ -56,7 +62,7 @@ func New() *App {
 	prefs, apiKey := a.prefs.Embedding()
 	a.configureEmbedLocal(prefs)
 	a.index.SetEmbedder(activeEmbedder(a, prefs, apiKey))
-	a.workspace.onOpen = a.onWorkspaceOpened
+	a.workspace.SetOnOpen(a.onWorkspaceOpened)
 	return a
 }
 
@@ -111,7 +117,7 @@ func (a *App) Start() {
 
 // themeSource makes the system window appearance (title bar/menu) follow the app theme.
 func themeSource(theme string) mygo.ThemeSource {
-	if theme == themeDark {
+	if theme == ThemeDark {
 		return mygo.ThemeDark
 	}
 	return mygo.ThemeLight
@@ -119,7 +125,7 @@ func themeSource(theme string) mygo.ThemeSource {
 
 func (a *App) createWindow() {
 	background := "#f6f7f9"
-	if a.prefs.Theme() == themeDark {
+	if a.prefs.Theme() == ThemeDark {
 		background = "#111418"
 	}
 	a.mu.Lock()

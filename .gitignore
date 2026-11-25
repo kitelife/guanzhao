@@ -4,11 +4,11 @@ out/
 release/
 build/
 .gocache/
+.gotmp/
 .mygo/
 *.log
 .DS_Store
 .vite/
 *.tsbuildinfo
 apps/desktop/public/wasm/
-
-pi-sessions/
+apps/desktop/sessions/

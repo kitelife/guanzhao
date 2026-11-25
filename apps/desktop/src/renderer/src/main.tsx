@@ -1,9 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { installBridge } from "./bridge";
-import { applyTheme, cachedTheme } from "./theme";
-import { applyFonts, cachedFonts } from "./fonts";
+import { installBridge } from "./api/bridge";
+import { applyTheme, cachedTheme } from "./lib/theme";
+import { applyFonts, cachedFonts } from "./lib/fonts";
 import "./styles.css";
 
 applyTheme(cachedTheme());

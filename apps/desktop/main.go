@@ -1,18 +1,19 @@
 package main
 
 import (
+	"dev.guanzhao.app/desktop/internal/mcpserver"
 	"log"
 	"os"
 
 	"github.com/egoist/mygo"
 
-	"guanzhao/desktop/internal/app"
+	"dev.guanzhao.app/desktop/internal/app"
 )
 
 func main() {
 	// `mcp` subcommand: run as a stdio MCP server, used by pi's read-only tool bridge.
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
-		app.RunMCP()
+		mcpserver.Run()
 		return
 	}
 
