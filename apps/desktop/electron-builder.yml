@@ -1,0 +1,39 @@
+appId: dev.guanzhao.app
+productName: 观照
+copyright: Copyright © 2026 guanzhao
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - out/**/*
+  - package.json
+# 生产依赖（pi-coding-agent / vscode-jsonrpc / web-tree-sitter / tree-sitter-wasms /
+# @modelcontextprotocol/sdk / zod / ignore）由 electron-builder 自动收集
+
+asar: true
+# 禁用发布/更新信息探测（无发布渠道；否则构建末尾会发起无关网络请求）
+publish: null
+# tree-sitter wasm 与 pi 资源需要从 asar 内读取；无需 unpack（Node 可直接读 asar）
+# 如遇 native 模块问题，可在此追加 asarUnpack
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+  # 签名/公证：配置 APPLE_ID 等环境变量后自动启用；未配置时构建未签名包
+  identity: null
+
+win:
+  target:
+    - nsis
+
+linux:
+  target:
+    - AppImage
+  category: Development
+
+nsis:
+  oneClick: true
+  perMachine: false

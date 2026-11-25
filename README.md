@@ -46,26 +46,32 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
 
 未配置 provider 时提问会返回错误提示，阅读/大纲/高亮功能不受影响。
 
-## 已实现（M1 + M2）
+## 已实现（M1 + M2 + M3）
 
 - 打开项目目录、文件树（.gitignore / 内置忽略规则过滤）
 - Monaco 只读代码视图（多语言高亮）
 - tree-sitter 结构大纲（类/接口/结构体/枚举/函数/方法，含嵌套）
 - 作用域提问：自动（选区 → 代码块 / 光标 → 函数 / 否则 → 文件）/ 当前文件 / 整个项目
-- Pi 集成：RPC 子进程（`RpcClient`）、流式回答、工具执行展示、`[path:start-end]` 引用点击跳转
-- ContextBuilder：作用域上下文组装 + token 预算截断（显式标注省略）
-- **LSP 管理器**（vscode-jsonrpc）：悬停、定义跳转（Ctrl+Click）、查找引用；TS/Python/Rust/Go
-  等注册语言自动对接对应 language server（PATH 检测，缺失静默降级 tree-sitter 路径）
+- Pi 集成：RPC 子进程（`RpcClient`）、流式回答、工具执行展示、`[path:start-end]` 引用**跳转到行并高亮**
+- ContextBuilder：作用域上下文组装 + token 预算截断（显式标注省略）；回答规范经 pi
+  `--append-system-prompt` 注入（prompt-spec.ts 随应用分发）
+- **LSP 管理器**（vscode-jsonrpc）：悬停、定义跳转（Ctrl+Click）、查找引用、**诊断**（编辑器
+  markers + 问题面板）；注册语言自动对接对应 language server（PATH 检测，缺失静默降级）
 - **语义索引**（`node:sqlite` + FTS5）：符号表 + 代码块 + BM25/符号名混合检索，打开项目后台构建、
   mtime 增量更新
 - **Repo Map**：符号引用图 + 查询聚焦排序的项目签名级摘要，支撑项目级提问
 - **MCP 只读工具桥**：`search_code` / `get_symbols` / `read_scope` / `project_info`
   以 stdio MCP server 注册进 pi（`~/.pi/agent/mcp.json`），agent 可主动检索与精读代码
+- **会话持久化**：会话/问答索引落 SQLite（`guanzhao.db`），历史会话浏览；消息真相源在 pi JSONL
+- **设置页**：language server 状态检测 / 一键安装（npm、go、rustup）/ 复制安装命令；pi 配置状态；
+  索引重建
+- **打包**：electron-builder 配置（macOS dmg / Windows nsis / Linux AppImage），`pnpm dist` 先构建
+  未签名包
 
-## 规划中（M3+）
+## 规划中（M4+）
 
-诊断（LSP diagnostics）、会话索引（SQLite）、pi 提示模板迁移、language server 安装引导、
-向量检索增强（当前为 FTS5 + 符号名混合）、设置页。
+向量检索增强（当前为 FTS5 + 符号名混合）、pi 会话 JSONL 完整回放、多根工作区、
+笔记/标注、代码签名与自动更新。
 
 ## 版本约束备忘
 

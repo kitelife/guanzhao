@@ -11,12 +11,8 @@ import type { WorkspaceService } from "./workspace";
 /** 回答空间预留后，上下文总预算（按模型窗口动态化的简化版） */
 const CONTEXT_BUDGET = 24_000;
 
-export const SYSTEM_PROMPT = `你是一位资深的代码阅读助手，帮助用户理解一个陌生代码库。
-回答规范：
-1. 结论先行，必要时给出代码依据；不确定时明确说"不确定"，不要编造。
-2. 引用代码时使用 [相对路径:起始行-结束行] 格式（例如 [src/main.ts:10-25]），便于用户点击跳转；只引用上下文中真实存在的代码。
-3. 用用户提问的语言回答（默认中文）。
-4. 上下文段可能被截断并标注"省略 N 行"，此时基于已有信息作答并说明。`;
+export const SYSTEM_PROMPT = `你是一位资深的代码阅读助手，帮助用户理解一个陌生代码库。`;
+// 完整回答规范已迁移至 prompt-spec.ts，经 pi --append-system-prompt 注入（M3）
 
 export interface BuiltContext {
   /** 完整 prompt（系统提示由 pi 提示模板承载，此处为用户消息体） */
@@ -35,8 +31,8 @@ export class ContextBuilder {
   }
 
   async build(scope: AskScope, question: string): Promise<BuiltContext> {
-    // M1 以内联方式携带回答规范；M2 迁移为 pi 提示模板（设计文档 5.7）
-    const parts: string[] = [`## 回答规范（请严格遵守）\n\n${SYSTEM_PROMPT}`];
+    // 回答规范经 pi --append-system-prompt 注入（prompt-spec.ts），消息体只带上下文与问题
+    const parts: string[] = [];
     if (scope.type === "project") {
       parts.push(...(await this.projectContext(question)));
     } else {
@@ -46,7 +42,7 @@ export class ContextBuilder {
     const body = parts.join("\n\n");
     return {
       message: body,
-      tokenEstimate: estimateTokens(SYSTEM_PROMPT) + estimateTokens(body),
+      tokenEstimate: estimateTokens(body),
     };
   }
 

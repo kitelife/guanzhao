@@ -1,11 +1,12 @@
 /**
- * 对话面板：作用域选择 + 提问输入 + 流式 Markdown 渲染（设计文档 5.7）。
+ * 对话面板：作用域选择 + 提问输入 + 流式 Markdown 渲染 + 历史会话（设计文档 5.7）。
  */
 import { useState } from "react";
 import Markdown from "react-markdown";
+import type { SessionMeta, StoredMessage } from "@guanzhao/protocol";
 import { useApp } from "../stores";
 
-/** [path:start-end] 引用 → 可点击跳转（urlTransform 放行 ref: 协议） */
+/** [path:start-end] 引用 → 可点击跳转到行并高亮（urlTransform 放行 ref: 协议） */
 function renderWithRefs(content: string) {
   return (
     <Markdown
@@ -14,12 +15,19 @@ function renderWithRefs(content: string) {
         a: ({ children, href }) => {
           if (href?.startsWith("ref:")) {
             const spec = href.slice(4);
-            const filePath = spec.split(":")[0];
+            const m = spec.match(/^(.+):(\d+)-(\d+)$/);
+            const jump = () => {
+              if (m) {
+                void useApp.getState().openFileAt(m[1], Number(m[2]) - 1, Number(m[3]) - 1);
+              } else {
+                void useApp.getState().openFile(spec.split(":")[0]);
+              }
+            };
             return (
               <span
                 className="code-ref"
                 title="点击跳转到源码"
-                onClick={() => void useApp.getState().openFile(filePath)}
+                onClick={jump}
               >
                 {children}
               </span>
@@ -41,6 +49,20 @@ export function ChatPanel() {
   const pendingScope = useApp((s) => s.pendingScope);
   const setPendingScope = useApp((s) => s.setPendingScope);
   const [input, setInput] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<SessionMeta[]>([]);
+  const [viewing, setViewing] = useState<{ session: SessionMeta; messages: StoredMessage[] } | null>(null);
+
+  const openHistory = async () => {
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (next) setHistory(await window.guanzhao.chat.listSessions());
+  };
+
+  const openSession = async (s: SessionMeta) => {
+    const msgs = await window.guanzhao.chat.listMessages(s.id);
+    setViewing({ session: s, messages: msgs });
+  };
 
   const submit = () => {
     const q = input.trim();
@@ -63,7 +85,44 @@ export function ChatPanel() {
           <option value="file">当前文件</option>
           <option value="project">整个项目</option>
         </select>
+        <button className="ghost" onClick={() => void openHistory()} title="历史会话">
+          历史
+        </button>
       </div>
+      {historyOpen && (
+        <div className="history-list">
+          {history.length === 0 ? (
+            <div className="hint padded">暂无历史会话</div>
+          ) : (
+            history.map((s) => (
+              <div key={s.id} className="history-row" onClick={() => void openSession(s)}>
+                <span className="history-title">{s.title}</span>
+                <span className="line-no">{new Date(s.createdAt).toLocaleDateString()}</span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+      {viewing && (
+        <div className="history-view">
+          <div className="panel-title">
+            <span className="history-title">{viewing.session.title}</span>
+            <button className="ghost" onClick={() => setViewing(null)}>
+              返回当前对话
+            </button>
+          </div>
+          <div className="chat-scroll">
+            {viewing.messages.map((m) => (
+              <div key={m.id} className={`msg msg-${m.role}`}>
+                <div className="msg-role">{m.role === "user" ? "你" : "AI"}</div>
+                <div className="msg-body">
+                  {m.role === "user" ? <p>{m.content}</p> : renderWithRefs(m.content)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="chat-scroll">
         {messages.length === 0 && (
           <div className="hint padded">

@@ -57,6 +57,17 @@ export class IndexRuntime {
     return this.building;
   }
 
+  /** 设置页"重建索引" */
+  async rebuild(onProgress: (p: IndexProgress) => void): Promise<void> {
+    if (!this.service) return;
+    this.building = true;
+    try {
+      await this.service.build(onProgress);
+    } finally {
+      this.building = false;
+    }
+  }
+
   close(): void {
     this.db?.close();
     this.db = null;

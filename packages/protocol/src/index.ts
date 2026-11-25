@@ -65,6 +65,32 @@ export interface SymbolNode {
   language: string;
 }
 
+// ---------------------------------------------------------------- 设置（M3）
+
+export interface LspServerStatus {
+  languageId: string;
+  displayName: string;
+  command: string;
+  found: boolean;
+  active: boolean;
+  installCmd: string;
+  autoInstallable: boolean;
+}
+
+export interface PiStatus {
+  cliAvailable: boolean;
+  mcpConfigured: boolean;
+  agentDirExists: boolean;
+  configDir: string;
+}
+
+export interface SettingsApi {
+  lspStatus(): Promise<LspServerStatus[]>;
+  installLsp(command: string): Promise<{ ok: boolean; output: string }>;
+  piStatus(): Promise<PiStatus>;
+  rebuildIndex(): Promise<void>;
+}
+
 // ---------------------------------------------------------------- 索引（M2）
 
 export interface IndexStats {
@@ -99,10 +125,25 @@ export interface LocationRef {
   range: Range;
 }
 
+/** LSP 诊断（severity: 1 error / 2 warning / 3 info / 4 hint） */
+export interface DiagnosticInfo {
+  path: string;
+  range: Range;
+  severity: number;
+  message: string;
+  source?: string;
+  code?: string;
+}
+
 export interface LspApi {
   hover(relPath: string, position: Position): Promise<HoverInfo | null>;
   definition(relPath: string, position: Position): Promise<LocationRef[]>;
   references(relPath: string, position: Position): Promise<LocationRef[]>;
+  /** 拉取指定文件诊断（订阅 onDiagnostics 后按事件刷新） */
+  diagnostics(relPath: string): Promise<DiagnosticInfo[]>;
+  /** 全部已打开文件的诊断（问题面板用） */
+  allDiagnostics(): Promise<DiagnosticInfo[]>;
+  onDiagnostics(cb: (path: string) => void): () => void;
 }
 
 // ---------------------------------------------------------------- 提问作用域
@@ -148,6 +189,14 @@ export interface SessionMeta {
   createdAt: number;
 }
 
+export interface StoredMessage {
+  id: string;
+  role: string;
+  content: string;
+  scopeJson: string | null;
+  createdAt: number;
+}
+
 // ---------------------------------------------------------------- IPC 契约
 
 export interface WorkspaceApi {
@@ -167,6 +216,8 @@ export interface ChatApi {
   steer(sessionId: string, message: string): Promise<"queued" | "handled">;
   abort(sessionId: string): Promise<void>;
   listSessions(): Promise<SessionMeta[]>;
+  listMessages(sessionId: string): Promise<StoredMessage[]>;
+  saveAssistant(sessionId: string, content: string): Promise<void>;
   onEvent(cb: (e: ChatStreamEvent) => void): () => void;
 }
 
@@ -177,6 +228,7 @@ export interface GuanzhaoAPI {
   chat: ChatApi;
   lsp: LspApi;
   index: IndexApi;
+  settings: SettingsApi;
 }
 
 export const IPC = {
@@ -189,10 +241,19 @@ export const IPC = {
   chatSteer: "chat:steer",
   chatAbort: "chat:abort",
   chatListSessions: "chat:listSessions",
+  chatListMessages: "chat:listMessages",
+  chatSaveAssistant: "chat:saveAssistant",
   chatEvent: "chat:event",
   lspHover: "lsp:hover",
   lspDefinition: "lsp:definition",
   lspReferences: "lsp:references",
+  lspDiagnostics: "lsp:diagnostics",
+  lspAllDiagnostics: "lsp:allDiagnostics",
+  lspDiagnosticsEvent: "lsp:diagnosticsEvent",
   indexStatus: "index:status",
   indexProgress: "index:progress",
+  settingsLspStatus: "settings:lspStatus",
+  settingsInstallLsp: "settings:installLsp",
+  settingsPiStatus: "settings:piStatus",
+  settingsRebuildIndex: "settings:rebuildIndex",
 } as const;

@@ -10,7 +10,9 @@
     "build": "electron-vite build && node scripts/build-mcp.mjs",
     "build:mcp": "node scripts/build-mcp.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dist": "pnpm build && electron-builder --dir",
+    "dist:platform": "pnpm build && electron-builder"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.6.0",
@@ -37,6 +39,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.4.1",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "esbuild": "^0.28.2",
     "pyright": "^1.1.414",

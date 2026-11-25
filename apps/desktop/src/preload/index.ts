@@ -24,6 +24,9 @@ const api: GuanzhaoAPI = {
     steer: (sessionId: string, message: string) => ipcRenderer.invoke(IPC.chatSteer, sessionId, message),
     abort: (sessionId: string) => ipcRenderer.invoke(IPC.chatAbort, sessionId),
     listSessions: () => ipcRenderer.invoke(IPC.chatListSessions),
+    listMessages: (sessionId: string) => ipcRenderer.invoke(IPC.chatListMessages, sessionId),
+    saveAssistant: (sessionId: string, content: string) =>
+      ipcRenderer.invoke(IPC.chatSaveAssistant, sessionId, content),
     onEvent: (cb: (e: ChatStreamEvent) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, e: ChatStreamEvent) => cb(e);
       ipcRenderer.on(IPC.chatEvent, listener);
@@ -34,6 +37,13 @@ const api: GuanzhaoAPI = {
     hover: (relPath: string, position) => ipcRenderer.invoke(IPC.lspHover, relPath, position),
     definition: (relPath: string, position) => ipcRenderer.invoke(IPC.lspDefinition, relPath, position),
     references: (relPath: string, position) => ipcRenderer.invoke(IPC.lspReferences, relPath, position),
+    diagnostics: (relPath: string) => ipcRenderer.invoke(IPC.lspDiagnostics, relPath),
+    allDiagnostics: () => ipcRenderer.invoke(IPC.lspAllDiagnostics),
+    onDiagnostics: (cb: (path: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, p: string) => cb(p);
+      ipcRenderer.on(IPC.lspDiagnosticsEvent, listener);
+      return () => ipcRenderer.removeListener(IPC.lspDiagnosticsEvent, listener);
+    },
   },
   index: {
     status: () => ipcRenderer.invoke(IPC.indexStatus),
@@ -42,6 +52,12 @@ const api: GuanzhaoAPI = {
       ipcRenderer.on(IPC.indexProgress, listener);
       return () => ipcRenderer.removeListener(IPC.indexProgress, listener);
     },
+  },
+  settings: {
+    lspStatus: () => ipcRenderer.invoke(IPC.settingsLspStatus),
+    installLsp: (command: string) => ipcRenderer.invoke(IPC.settingsInstallLsp, command),
+    piStatus: () => ipcRenderer.invoke(IPC.settingsPiStatus),
+    rebuildIndex: () => ipcRenderer.invoke(IPC.settingsRebuildIndex),
   },
 };
 

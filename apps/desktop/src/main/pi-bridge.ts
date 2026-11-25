@@ -24,6 +24,8 @@ export interface PiBridgeOptions {
   sessionDir: string;
   provider?: string;
   model?: string;
+  /** 回答规范文件（pi --append-system-prompt，见 prompt-spec.ts） */
+  promptSpecPath?: string;
   /** MCP 只读工具桥（设计文档 5.7）：注册 guanzhao-code server 到 pi 的 mcp.json */
   mcp?: {
     /** 打包后的 MCP server 入口（out/mcp-server.mjs） */
@@ -52,6 +54,8 @@ export function ensureMcpEntry(opts: NonNullable<PiBridgeOptions["mcp"]>): void 
       command: process.execPath,
       args: [opts.serverScript],
       env: {
+        // 打包后 execPath 是 Electron 二进制：以纯 Node 模式运行 MCP server
+        ELECTRON_RUN_AS_NODE: "1",
         GUANZHAO_INDEX_DB: opts.indexDb,
         GUANZHAO_WORKSPACE: opts.workspaceRoot,
       },
@@ -120,7 +124,11 @@ export class PiBridge {
       cwd: process.cwd(),
       provider: this.opts.provider,
       model: this.opts.model,
-      args: ["--session-dir", this.opts.sessionDir],
+      args: [
+        "--session-dir",
+        this.opts.sessionDir,
+        ...(this.opts.promptSpecPath ? ["--append-system-prompt", this.opts.promptSpecPath] : []),
+      ],
     });
     client.onEvent((event) => {
       const translated = this.translate(event as unknown as PiJsonEvent);

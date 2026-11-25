@@ -1,8 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ChatPanel } from "./components/ChatPanel";
 import { CodeView } from "./components/CodeView";
 import { FileTree } from "./components/FileTree";
 import { OutlinePanel } from "./components/OutlinePanel";
+import { ProblemsPanel } from "./components/ProblemsPanel";
+import { SettingsPane } from "./components/SettingsPane";
 import { useApp } from "./stores";
 
 export default function App() {
@@ -10,17 +12,20 @@ export default function App() {
   const openWorkspace = useApp((s) => s.openWorkspace);
   const handleStreamEvent = useApp((s) => s.handleStreamEvent);
   const handleIndexProgress = useApp((s) => s.handleIndexProgress);
+  const handleDiagnosticsEvent = useApp((s) => s.handleDiagnosticsEvent);
   const indexProgress = useApp((s) => s.indexProgress);
   const indexDone = useApp((s) => s.indexDone);
   const lastError = useApp((s) => s.lastError);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     const unsubs = [
       window.guanzhao.chat.onEvent(handleStreamEvent),
       window.guanzhao.index.onProgress(handleIndexProgress),
+      window.guanzhao.lsp.onDiagnostics(handleDiagnosticsEvent),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [handleStreamEvent, handleIndexProgress]);
+  }, [handleStreamEvent, handleIndexProgress, handleDiagnosticsEvent]);
 
   return (
     <div className="app">
@@ -53,7 +58,11 @@ export default function App() {
             打开项目目录
           </button>
         )}
+        <button className="ghost" onClick={() => setSettingsOpen(true)}>
+          设置
+        </button>
       </header>
+      {settingsOpen && <SettingsPane onClose={() => setSettingsOpen(false)} />}
       {lastError && <div className="error-bar">⚠️ {lastError}</div>}
       <div className="layout">
         <aside className="sidebar">
@@ -63,7 +72,10 @@ export default function App() {
           <CodeView />
         </main>
         <aside className="outline">
-          <OutlinePanel />
+          <div className="outline-split">
+            <OutlinePanel />
+            <ProblemsPanel />
+          </div>
         </aside>
         <aside className="chat">
           <ChatPanel />

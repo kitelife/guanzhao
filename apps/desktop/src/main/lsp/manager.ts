@@ -3,7 +3,7 @@
  * 任何失败都降级为 null/[]（tree-sitter 路径保底），绝不阻塞主流程。
  */
 import { languageByPath, type LanguageEntry } from "@guanzhao/lang-registry";
-import type { HoverInfo, LocationRef, Position, SymbolNode } from "@guanzhao/protocol";
+import type { DiagnosticInfo, HoverInfo, LocationRef, Position, SymbolNode } from "@guanzhao/protocol";
 import { LspSession } from "./client";
 
 export interface LspManagerOptions {
@@ -25,8 +25,24 @@ interface SessionSlot {
 export class LspManager {
   private slots = new Map<string, SessionSlot>();
   private disposed = false;
+  private diagnostics = new Map<string, DiagnosticInfo[]>();
+  private diagListeners = new Set<(relPath: string) => void>();
 
   constructor(private opts: LspManagerOptions) {}
+
+  /** 诊断到达时通知（转发 IPC 用） */
+  onDiagnostics(cb: (relPath: string) => void): () => void {
+    this.diagListeners.add(cb);
+    return () => this.diagListeners.delete(cb);
+  }
+
+  getDiagnostics(relPath: string): DiagnosticInfo[] {
+    return this.diagnostics.get(relPath) ?? [];
+  }
+
+  allDiagnostics(): DiagnosticInfo[] {
+    return [...this.diagnostics.values()].flat();
+  }
 
   /** 切换项目根（重新打开工作区时调用）：销毁既有会话 */
   async attachRoot(rootPath: string): Promise<void> {
@@ -61,6 +77,10 @@ export class LspManager {
       command: override?.command ?? entry.lsp.command,
       args: override?.args ?? entry.lsp.args,
       rootPath: this.opts.rootPath,
+      onDiagnostics: (relPath, diags) => {
+        this.diagnostics.set(relPath, diags);
+        for (const cb of this.diagListeners) cb(relPath);
+      },
     });
 
     const slot: SessionSlot = { session, entry, lastUsed: Date.now() };
@@ -113,5 +133,7 @@ export class LspManager {
     this.disposed = true;
     await Promise.all([...this.slots.values()].map((s) => s.session.dispose()));
     this.slots.clear();
+    this.diagnostics.clear();
+    this.diagListeners.clear();
   }
 }

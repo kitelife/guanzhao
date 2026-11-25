@@ -7,6 +7,7 @@ import { TreeSitterService } from "@guanzhao/treesitter";
 import type { ChatService } from "./chat";
 import type { IndexRuntime } from "./indexing";
 import type { LspManager } from "./lsp/manager";
+import { installLsp, lspServerStatus, piStatus } from "./settings";
 import type { WorkspaceService } from "./workspace";
 
 export function registerIpc(
@@ -43,6 +44,10 @@ export function registerIpc(
   );
   ipcMain.handle(IPC.chatAbort, async (_e, sessionId: string) => chat.abort(sessionId));
   ipcMain.handle(IPC.chatListSessions, async () => chat.listSessions());
+  ipcMain.handle(IPC.chatListMessages, async (_e, sessionId: string) => chat.listMessages(sessionId));
+  ipcMain.handle(IPC.chatSaveAssistant, async (_e, sessionId: string, content: string) =>
+    chat.saveAssistant(sessionId, content),
+  );
 
   ipcMain.handle(IPC.lspHover, async (_e, relPath: string, position: Position) => {
     const doc = await workspace.readFile(relPath);
@@ -57,10 +62,29 @@ export function registerIpc(
     return lsp.references(relPath, doc.text, position);
   });
 
+  ipcMain.handle(IPC.lspDiagnostics, async (_e, relPath: string) => lsp.getDiagnostics(relPath));
+  ipcMain.handle(IPC.lspAllDiagnostics, async () => lsp.allDiagnostics());
+  lsp.onDiagnostics((relPath) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(IPC.lspDiagnosticsEvent, relPath);
+    }
+  });
+
   ipcMain.handle(IPC.indexStatus, async () => {
     const index = indexing.index;
     if (!index) return { files: 0, symbols: 0, chunks: 0, building: indexing.isBuilding };
     return { ...index.stats(), building: indexing.isBuilding };
+  });
+
+  ipcMain.handle(IPC.settingsLspStatus, async () => lspServerStatus(lsp.status().map((s) => s.languageId)));
+  ipcMain.handle(IPC.settingsInstallLsp, async (_e, command: string) => installLsp(command));
+  ipcMain.handle(IPC.settingsPiStatus, async () => piStatus());
+  ipcMain.handle(IPC.settingsRebuildIndex, async () => {
+    await indexing.rebuild((p) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.send(IPC.indexProgress, p);
+      }
+    });
   });
 
   // 流事件广播到所有窗口（M1 单窗口）

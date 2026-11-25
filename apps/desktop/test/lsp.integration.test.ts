@@ -72,6 +72,23 @@ describe("LspManager 集成（typescript-language-server）", () => {
     const paths = refs.map((r) => r.path);
     expect(paths).toContain("bar.ts");
   }, 30_000);
+
+  it("诊断：类型错误被 publishDiagnostics 推送", async () => {
+    const bad = ["export const n: number = 'not a number';", ""].join("\n");
+    fs.writeFileSync(path.join(root, "bad.ts"), bad);
+    // didOpen 触发诊断
+    await manager.hover("bad.ts", bad, { line: 0, column: 10 });
+    // tsserver 异步推送，轮询等待
+    let diags: ReturnType<typeof manager.getDiagnostics> = [];
+    for (let i = 0; i < 30; i++) {
+      diags = manager.getDiagnostics("bad.ts");
+      if (diags.length > 0) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(diags.length).toBeGreaterThan(0);
+    expect(diags[0].severity).toBe(1);
+    expect(diags[0].path).toBe("bad.ts");
+  }, 30_000);
 });
 
 describe("LspManager 集成（pyright）", () => {

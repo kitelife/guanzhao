@@ -109,6 +109,9 @@ export function CodeView() {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const currentDoc = useApp((s) => s.currentDoc);
+  const diagnostics = useApp((s) => s.diagnosticsByPath[currentDoc?.path ?? ""]);
+  const revealRequest = useApp((s) => s.revealRequest);
+  const clearReveal = useApp((s) => s.clearReveal);
   const setSelection = useApp((s) => s.setSelection);
   const setCursorLine = useApp((s) => s.setCursorLine);
 
@@ -164,6 +167,42 @@ export function CodeView() {
     ed.setModel(model);
     return () => model.dispose();
   }, [currentDoc]);
+
+  // LSP 诊断 → Monaco markers
+  useEffect(() => {
+    const ed = editor.current;
+    const model = ed?.getModel();
+    if (!model) return;
+    const markers = (diagnostics ?? []).map((d) => ({
+      severity:
+        d.severity === 1
+          ? monaco.MarkerSeverity.Error
+          : d.severity === 2
+            ? monaco.MarkerSeverity.Warning
+            : d.severity === 3
+              ? monaco.MarkerSeverity.Info
+              : monaco.MarkerSeverity.Hint,
+      message: d.message,
+      source: d.source,
+      startLineNumber: d.range.start.line + 1,
+      startColumn: d.range.start.column + 1,
+      endLineNumber: d.range.end.line + 1,
+      endColumn: d.range.end.column + 1,
+    }));
+    monaco.editor.setModelMarkers(model, "lsp", markers);
+  }, [diagnostics, currentDoc]);
+
+  // 引用跳转：reveal 到行并高亮范围
+  useEffect(() => {
+    const ed = editor.current;
+    if (!ed || !revealRequest || revealRequest.path !== currentDoc?.path) return;
+    const { startLine, endLine } = revealRequest;
+    ed.revealLineInCenter(startLine + 1);
+    ed.setSelection(
+      new monaco.Range(startLine + 1, 1, endLine + 1, 1),
+    );
+    clearReveal();
+  }, [revealRequest, currentDoc, clearReveal]);
 
   if (!currentDoc) {
     return (

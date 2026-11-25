@@ -358,3 +358,173 @@ button.primary:disabled {
   outline: none;
   border-color: var(--accent);
 }
+
+/* 大纲 + 问题 上下分栏 */
+.outline-split {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.outline-split > .panel {
+  flex: 1;
+  min-height: 0;
+}
+.outline-split > .panel + .panel {
+  border-top: 1px solid var(--border);
+}
+
+/* 问题面板 */
+.problems-file {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--fg-dim);
+  padding: 6px 8px 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.problem-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 11px;
+}
+.problem-row:hover {
+  background: var(--bg-row);
+}
+.problem-msg {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sev {
+  flex-shrink: 0;
+  font-size: 10px;
+}
+.sev-error {
+  color: var(--error);
+}
+.sev-warning {
+  color: #e3b341;
+}
+.sev-info,
+.sev-hint {
+  color: var(--fg-dim);
+}
+
+/* 历史会话 */
+button.ghost {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--fg-dim);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+button.ghost:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+.history-list {
+  border-bottom: 1px solid var(--border);
+  max-height: 200px;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.history-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.history-row:hover {
+  background: var(--bg-row);
+}
+.history-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.history-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  border-bottom: 1px solid var(--border);
+}
+.history-view .chat-scroll {
+  min-height: 0;
+}
+
+/* 设置页 */
+.settings-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.settings-pane {
+  width: 680px;
+  max-height: 80vh;
+  overflow: auto;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+}
+.settings-section {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-section h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.settings-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.settings-name {
+  width: 130px;
+  flex-shrink: 0;
+}
+.settings-cmd {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-output {
+  margin-top: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+}

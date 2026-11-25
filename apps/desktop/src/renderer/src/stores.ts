@@ -5,6 +5,7 @@ import { create } from "zustand";
 import type {
   AskScope,
   ChatStreamEvent,
+  DiagnosticInfo,
   FileNode,
   Range,
   SymbolNode,
@@ -34,11 +35,15 @@ interface AppState {
   lastError: string | null;
   indexProgress: { done: number; total: number; current: string } | null;
   indexDone: boolean;
+  diagnosticsByPath: Record<string, DiagnosticInfo[]>;
+  /** 引用跳转请求：打开文件后 reveal 并高亮 */
+  revealRequest: { path: string; startLine: number; endLine: number } | null;
 
   openWorkspace: () => Promise<void>;
   loadTree: (relPath: string) => Promise<void>;
   toggleDir: (relPath: string) => Promise<void>;
   openFile: (relPath: string) => Promise<void>;
+  openFileAt: (relPath: string, startLine: number, endLine: number) => Promise<void>;
   refreshSymbols: () => Promise<void>;
   setSelection: (range: Range | null) => void;
   setCursorLine: (line: number) => void;
@@ -46,6 +51,8 @@ interface AppState {
   ask: (question: string) => Promise<void>;
   handleStreamEvent: (e: ChatStreamEvent) => void;
   handleIndexProgress: (p: { done: number; total: number; current: string }) => void;
+  handleDiagnosticsEvent: (path: string) => void;
+  clearReveal: () => void;
 }
 
 function findEnclosing(symbols: SymbolNode[], range: Range): SymbolNode | null {
@@ -81,6 +88,8 @@ export const useApp = create<AppState>((set, get) => ({
   lastError: null,
   indexProgress: null,
   indexDone: false,
+  diagnosticsByPath: {},
+  revealRequest: null,
 
   openWorkspace: async () => {
     try {
@@ -117,6 +126,11 @@ export const useApp = create<AppState>((set, get) => ({
     const doc = await window.guanzhao.workspace.readFile(relPath);
     set({ currentDoc: doc, selection: null, cursorLine: 0 });
     await get().refreshSymbols();
+  },
+
+  openFileAt: async (relPath: string, startLine: number, endLine: number) => {
+    await get().openFile(relPath);
+    set({ revealRequest: { path: relPath, startLine, endLine } });
   },
 
   refreshSymbols: async () => {
@@ -195,6 +209,9 @@ export const useApp = create<AppState>((set, get) => ({
         break;
       case "settled":
         set({ messages: [...clone.slice(0, -1), updated], streaming: false });
+        if (updated.content.trim()) {
+          void window.guanzhao.chat.saveAssistant(e.sessionId, updated.content);
+        }
         return;
       case "error":
         updated.content += `\n\n> ⚠️ ${e.message}`;
@@ -209,4 +226,12 @@ export const useApp = create<AppState>((set, get) => ({
     const done = p.total > 0 && p.done >= p.total;
     set({ indexProgress: p, indexDone: done });
   },
+
+  handleDiagnosticsEvent: (path) => {
+    void window.guanzhao.lsp.diagnostics(path).then((diags) => {
+      set((s) => ({ diagnosticsByPath: { ...s.diagnosticsByPath, [path]: diags } }));
+    });
+  },
+
+  clearReveal: () => set({ revealRequest: null }),
 }));

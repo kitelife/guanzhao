@@ -1,6 +1,6 @@
 /**
  * ChatService —— 提问编排：ContextBuilder → PiBridge；事件转发给渲染端。
- * 会话真相源在 pi 侧（JSONL）；M1 单活动会话，多会话索引为 M2。
+ * 会话真相源在 pi 侧（JSONL）；本服务把会话索引与快照落到 ChatStore（设计文档 6.1）。
  */
 import { randomUUID } from "node:crypto";
 import type {
@@ -9,33 +9,51 @@ import type {
   ChatStreamEvent,
   SessionMeta,
 } from "@guanzhao/protocol";
+import type { ChatStore, StoredMessage } from "./chat-store";
 import { ContextBuilder } from "./context-builder";
 import type { PiBridge } from "./pi-bridge";
 
 export class ChatService {
-  private sessions = new Map<string, SessionMeta>();
   private unsub: (() => void) | null = null;
+  private workspaceId = "";
 
   constructor(
     private contextBuilder: ContextBuilder,
     private piBridge: PiBridge,
+    private store: ChatStore,
     private forward: (e: ChatStreamEvent) => void,
   ) {
     this.unsub = this.piBridge.onEvent((e) => this.forward(e));
   }
 
+  setWorkspaceId(id: string): void {
+    this.workspaceId = id;
+  }
+
   async ask(req: AskRequest): Promise<AskResult> {
     const sessionId = req.sessionId ?? randomUUID();
-    if (!this.sessions.has(sessionId)) {
-      this.sessions.set(sessionId, {
-        id: sessionId,
-        title: req.question.slice(0, 40),
-        createdAt: Date.now(),
-      });
-    }
     const { message } = await this.contextBuilder.build(req.scope, req.question);
+    this.store.upsertSession(sessionId, this.workspaceId || "default", req.question);
+    this.store.addMessage({
+      id: `${sessionId}-u-${Date.now()}`,
+      sessionId,
+      role: "user",
+      content: req.question,
+      scopeJson: JSON.stringify(req.scope),
+      contextJson: message,
+    });
     const disposition = await this.piBridge.prompt(message, sessionId);
     return { sessionId, disposition };
+  }
+
+  /** 流结束时落库回答快照 */
+  saveAssistant(sessionId: string, content: string): void {
+    this.store.addMessage({
+      id: `${sessionId}-a-${Date.now()}`,
+      sessionId,
+      role: "assistant",
+      content,
+    });
   }
 
   async steer(sessionId: string, message: string): Promise<"queued" | "handled"> {
@@ -47,7 +65,11 @@ export class ChatService {
   }
 
   listSessions(): SessionMeta[] {
-    return [...this.sessions.values()].sort((a, b) => b.createdAt - a.createdAt);
+    return this.store.listSessions(this.workspaceId || "default");
+  }
+
+  listMessages(sessionId: string): StoredMessage[] {
+    return this.store.listMessages(sessionId);
   }
 
   /** 供 IPC 层订阅流事件（转发到渲染端） */
@@ -58,5 +80,6 @@ export class ChatService {
   dispose(): void {
     this.unsub?.();
     this.piBridge.dispose();
+    this.store.close();
   }
 }

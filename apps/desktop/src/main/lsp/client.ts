@@ -18,12 +18,21 @@ import {
   HoverRequest,
   InitializeRequest,
   InitializedNotification,
+  PublishDiagnosticsNotification,
   ReferencesRequest,
   ShutdownRequest,
   type DocumentSymbol,
   type SymbolInformation,
 } from "vscode-languageserver-protocol";
-import type { HoverInfo, LocationRef, Position, Range, SymbolKind, SymbolNode } from "@guanzhao/protocol";
+import type {
+  DiagnosticInfo,
+  HoverInfo,
+  LocationRef,
+  Position,
+  Range,
+  SymbolKind,
+  SymbolNode,
+} from "@guanzhao/protocol";
 import { symbolId } from "@guanzhao/shared";
 
 const REQUEST_TIMEOUT = 10_000;
@@ -101,6 +110,8 @@ export interface LspSessionOptions {
   args: string[];
   /** 项目根（绝对路径） */
   rootPath: string;
+  /** 诊断推送回调（server publishDiagnostics） */
+  onDiagnostics?: (relPath: string, diagnostics: DiagnosticInfo[]) => void;
 }
 
 export class LspSession {
@@ -140,6 +151,19 @@ export class LspSession {
     connection.onError(() => {
       /* 请求级错误由各请求 Promise 处理 */
     });
+    connection.onNotification(PublishDiagnosticsNotification.type, (params) => {
+      if (!this.opts.onDiagnostics) return;
+      const rel = path.relative(this.opts.rootPath, uriToPath(params.uri)).split(path.sep).join("/");
+      const diags: DiagnosticInfo[] = (params.diagnostics ?? []).map((d) => ({
+        path: rel,
+        range: toRange(d.range),
+        severity: d.severity ?? 1,
+        message: typeof d.message === "string" ? d.message : d.message.value,
+        source: d.source,
+        code: d.code !== undefined ? String(d.code) : undefined,
+      }));
+      this.opts.onDiagnostics(rel, diags);
+    });
     connection.listen();
 
     const initResult = await this.withTimeout(
@@ -154,6 +178,8 @@ export class LspSession {
             references: {},
             documentSymbol: { hierarchicalDocumentSymbolSupport: true },
             synchronization: {},
+            // 部分 server（如 typescript-language-server）检查该能力声明后才推送诊断
+            publishDiagnostics: { relatedInformation: true, versionSupport: false },
           },
           workspace: { workspaceFolders: true },
         },
