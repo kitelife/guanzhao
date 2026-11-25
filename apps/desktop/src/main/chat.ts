@@ -8,10 +8,12 @@ import type {
   AskResult,
   ChatStreamEvent,
   SessionMeta,
+  SessionReplay,
 } from "@guanzhao/protocol";
 import type { ChatStore, StoredMessage } from "./chat-store";
 import { ContextBuilder } from "./context-builder";
 import type { PiBridge } from "./pi-bridge";
+import { findSessionFile, replayFromIndex, replaySessionFile, type ParsedSession } from "./session-replay";
 
 export class ChatService {
   private unsub: (() => void) | null = null;
@@ -32,8 +34,9 @@ export class ChatService {
 
   async ask(req: AskRequest): Promise<AskResult> {
     const sessionId = req.sessionId ?? randomUUID();
+    const knownPath = this.store.getPiSessionPath(sessionId);
     const { message } = await this.contextBuilder.build(req.scope, req.question);
-    this.store.upsertSession(sessionId, this.workspaceId || "default", req.question);
+    this.store.ensureSession(sessionId, this.workspaceId || "default", req.question);
     this.store.addMessage({
       id: `${sessionId}-u-${Date.now()}`,
       sessionId,
@@ -42,7 +45,11 @@ export class ChatService {
       scopeJson: JSON.stringify(req.scope),
       contextJson: message,
     });
-    const disposition = await this.piBridge.prompt(message, sessionId);
+    const disposition = await this.piBridge.prompt(message, sessionId, knownPath ?? undefined);
+    // 记录 pi 侧会话文件，供完整回放；首次提问同步会话标题到 pi
+    const piPath = await this.piBridge.currentSessionFile();
+    if (piPath) this.store.setPiSessionPath(sessionId, piPath);
+    if (!knownPath) void this.piBridge.setSessionName(sessionId, req.question);
     return { sessionId, disposition };
   }
 
@@ -70,6 +77,43 @@ export class ChatService {
 
   listMessages(sessionId: string): StoredMessage[] {
     return this.store.listMessages(sessionId);
+  }
+
+  /** 完整回放：优先 pi JSONL（含工具/思考/压缩），缺失时用 ChatStore 索引兜底 */
+  replay(sessionId: string): SessionReplay {
+    const session = this.store.getSession(sessionId);
+    const title = session?.title ?? "会话";
+    const knownPath = this.store.getPiSessionPath(sessionId);
+    const file = findSessionFile(this.piBridge.sessionDir, sessionId, knownPath);
+    let parsed: ParsedSession | null = null;
+    if (file) {
+      try {
+        parsed = replaySessionFile(file);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (parsed && parsed.messages.length > 0) {
+      return {
+        sessionId,
+        title: parsed.title && parsed.title !== "未命名会话" ? parsed.title : title,
+        piSessionId: parsed.piSessionId,
+        createdAt: parsed.createdAt ?? session?.createdAt,
+        messages: parsed.messages,
+        usage: parsed.usage,
+      };
+    }
+    const stored = this.store.listMessages(sessionId);
+    return replayFromIndex(
+      sessionId,
+      title,
+      stored.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        createdAt: m.createdAt,
+      })),
+    );
   }
 
   /** 供 IPC 层订阅流事件（转发到渲染端） */

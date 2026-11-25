@@ -73,6 +73,9 @@ export class PiBridge {
   private restarts = 0;
   private disposed = false;
   private currentSessionId = "default";
+  /** 当前 pi 进程已切换到的应用会话（用于多轮复用 / 新会话隔离） */
+  private activeAppSessionId: string | null = null;
+  private activeSessionFile: string | null = null;
   private opts: PiBridgeOptions;
 
   constructor(opts: PiBridgeOptions) {
@@ -110,6 +113,61 @@ export class PiBridge {
     this.opts = { ...this.opts, mcp: opts };
   }
 
+  get sessionDir(): string {
+    return this.opts.sessionDir;
+  }
+
+  /** 当前 pi 进程实际使用的会话文件（prompt 后落库，供完整回放） */
+  async currentSessionFile(): Promise<string | null> {
+    if (!this.client) return this.activeSessionFile;
+    try {
+      const state = await this.client.getState();
+      this.activeSessionFile = state.sessionFile ?? this.activeSessionFile;
+    } catch {
+      /* 进程不可用时退回缓存值 */
+    }
+    return this.activeSessionFile;
+  }
+
+  async setSessionName(sessionId: string, name: string): Promise<void> {
+    if (this.currentSessionId !== sessionId) return;
+    try {
+      await this.client?.setSessionName(name.slice(0, 80));
+    } catch {
+      /* 命名失败不影响对话 */
+    }
+  }
+
+  /**
+   * 确保 pi 进程处于指定应用会话：
+   * - 同一会话且已有文件 → 复用（多轮对话）
+   * - 已知 pi 会话路径 → switchSession（继续历史会话）
+   * - 否则 → newSession（新建应用会话从干净上下文开始）
+   */
+  private async ensureSession(
+    client: RpcClient,
+    appSessionId: string,
+    existingPath?: string,
+  ): Promise<void> {
+    if (this.activeAppSessionId === appSessionId) return;
+    if (existingPath) {
+      try {
+        const res = await client.switchSession(existingPath);
+        if (!res.cancelled) {
+          this.activeAppSessionId = appSessionId;
+          this.activeSessionFile = existingPath;
+          return;
+        }
+      } catch {
+        /* 路径失效：退回新会话 */
+      }
+    }
+    await client.newSession();
+    this.activeAppSessionId = appSessionId;
+    const state = await client.getState();
+    this.activeSessionFile = state.sessionFile ?? null;
+  }
+
   async start(): Promise<void> {
     if (this.disposed) throw new Error("PiBridge 已销毁");
     if (this.opts.mcp) {
@@ -137,6 +195,8 @@ export class PiBridge {
     await client.start();
     this.client = client;
     this.restarts = 0;
+    this.activeAppSessionId = null;
+    this.activeSessionFile = null;
   }
 
   private async ensureClient(): Promise<RpcClient> {
@@ -155,11 +215,12 @@ export class PiBridge {
     return this.client!;
   }
 
-  /** 发起提问；返回 prompt disposition */
-  async prompt(message: string, sessionId = "default"): Promise<string> {
+  /** 发起提问；existingPath 用于继续历史会话（多轮由 activeAppSessionId 自动复用） */
+  async prompt(message: string, sessionId = "default", existingPath?: string): Promise<string> {
     this.currentSessionId = sessionId;
     const client = await this.ensureClient();
     try {
+      await this.ensureSession(client, sessionId, existingPath);
       const disposition = await client.prompt(message);
       return String(disposition);
     } catch (err) {
@@ -167,7 +228,10 @@ export class PiBridge {
       if (this.restarts < 1) {
         this.restarts += 1;
         this.client = null;
+        this.activeAppSessionId = null;
+        this.activeSessionFile = null;
         const c2 = await this.ensureClient();
+        await this.ensureSession(c2, sessionId, existingPath);
         return String(await c2.prompt(message));
       }
       this.emit({

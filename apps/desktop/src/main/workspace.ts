@@ -20,6 +20,7 @@ const BUILTIN_IGNORES = [
   "release/",
   "build/",
   "target/",
+  ".guanzhao/",
   "__pycache__/",
   ".venv/",
   "*.min.js",

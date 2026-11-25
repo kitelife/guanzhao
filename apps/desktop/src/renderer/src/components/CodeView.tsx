@@ -1,7 +1,7 @@
 /**
  * Monaco 只读代码视图（设计文档 5.4）：高亮、行号、折叠、选区/光标回传。
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import * as monaco from "monaco-editor";
 // monaco-editor 0.58 exports 映射：'./*' → './esm/vs/*.js'
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
@@ -108,12 +108,19 @@ self.MonacoEnvironment = {
 export function CodeView() {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const decorations = useRef<string[]>([]);
   const currentDoc = useApp((s) => s.currentDoc);
   const diagnostics = useApp((s) => s.diagnosticsByPath[currentDoc?.path ?? ""]);
+  const notes = useApp((s) => s.notes);
+  const beginNote = useApp((s) => s.beginNoteFromSelection);
   const revealRequest = useApp((s) => s.revealRequest);
   const clearReveal = useApp((s) => s.clearReveal);
   const setSelection = useApp((s) => s.setSelection);
   const setCursorLine = useApp((s) => s.setCursorLine);
+  const fileNotes = useMemo(
+    () => (currentDoc ? notes.filter((n) => n.anchor?.path === currentDoc.path) : []),
+    [notes, currentDoc],
+  );
 
   useEffect(() => {
     if (!host.current) return;
@@ -121,6 +128,7 @@ export function CodeView() {
     const ed = monaco.editor.create(host.current, {
       readOnly: true,
       minimap: { enabled: true },
+      glyphMargin: true,
       fontSize: 13,
       lineHeight: 20,
       automaticLayout: true,
@@ -204,6 +212,37 @@ export function CodeView() {
     clearReveal();
   }, [revealRequest, currentDoc, clearReveal]);
 
+  // 笔记锚点 → Monaco 行装饰（行号槽图标 + 概览尺）
+  useEffect(() => {
+    const ed = editor.current;
+    if (!ed) return;
+    const next = fileNotes.flatMap((n) => {
+      if (!n.anchor) return [];
+      return [
+        {
+          range: new monaco.Range(
+            n.anchor.startLine + 1,
+            1,
+            n.anchor.endLine + 1,
+            1,
+          ),
+          options: {
+            isWholeLine: true,
+            glyphMarginClassName: "note-glyph",
+            glyphMarginHoverMessage: {
+              value: `**${n.title}**\n\n${n.body.slice(0, 500)}`,
+            },
+            overviewRuler: {
+              color: "#4c9aff",
+              position: monaco.editor.OverviewRulerLane.Right,
+            },
+          },
+        },
+      ];
+    });
+    decorations.current = ed.deltaDecorations(decorations.current, next);
+  }, [fileNotes, currentDoc]);
+
   if (!currentDoc) {
     return (
       <div className="panel-empty">
@@ -217,6 +256,15 @@ export function CodeView() {
       <div className="codeview-header">
         <span className="path">{currentDoc.path}</span>
         {currentDoc.truncated && <span className="badge">文件过大，已截断显示</span>}
+        <span className="spacer" />
+        {fileNotes.length > 0 && (
+          <span className="badge badge-note" title="当前文件笔记数">
+            {fileNotes.length} 条笔记
+          </span>
+        )}
+        <button className="ghost" onClick={beginNote} title="选中代码或光标定位后添加笔记">
+          ＋ 笔记
+        </button>
       </div>
       <div className="codeview-host" ref={host} />
     </div>

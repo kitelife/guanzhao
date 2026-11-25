@@ -1,210 +1,177 @@
 /**
  * ContextBuilder —— 把提问作用域变成 LLM 上下文（设计文档 5.6，核心模块）。
+ *
+ * M4 起改为「编排器 + 可插拔 ContextProvider」：
+ * 内置 provider 见 context/providers.ts；本模块只负责调度、排序与预算裁剪。
  * 裁剪策略：超预算时从低优先级截断，且显式标注省略，不允许无声丢弃。
  */
-import type { AskScope, SymbolNode, TextDocument } from "@guanzhao/protocol";
-import { estimateTokens, truncateToBudget } from "@guanzhao/shared";
+import type { AskScope, ContextProviderInfo, SymbolNode } from "@guanzhao/protocol";
+import { estimateTokens } from "@guanzhao/shared";
 import { TreeSitterService } from "@guanzhao/treesitter";
-import { buildRepoMap, type IndexService } from "@guanzhao/indexer";
+import type { IndexService } from "@guanzhao/indexer";
+import {
+  createBuiltinProviders,
+  type ContextBuildContext,
+  type ContextProvider,
+  type ContextSection,
+} from "./context/providers";
+import type { NotesStore } from "./notes-store";
+import type { PreferencesStore } from "./preferences";
 import type { WorkspaceService } from "./workspace";
 
 /** 回答空间预留后，上下文总预算（按模型窗口动态化的简化版） */
 const CONTEXT_BUDGET = 24_000;
 
-export const SYSTEM_PROMPT = `你是一位资深的代码阅读助手，帮助用户理解一个陌生代码库。`;
-// 完整回答规范已迁移至 prompt-spec.ts，经 pi --append-system-prompt 注入（M3）
-
 export interface BuiltContext {
   /** 完整 prompt（系统提示由 pi 提示模板承载，此处为用户消息体） */
   message: string;
   tokenEstimate: number;
+  /** 实际注入的段落 id（调试/测试用） */
+  sections: string[];
 }
 
 export class ContextBuilder {
   private index: IndexService | null = null;
+  private readonly providers: ContextProvider[] = createBuiltinProviders();
+  private readonly disabled: Set<string>;
 
-  constructor(private workspace: WorkspaceService) {}
+  constructor(
+    private workspace: WorkspaceService,
+    private notes: NotesStore,
+    private preferences: PreferencesStore,
+  ) {
+    this.disabled = new Set(preferences.disabledContextProviders);
+  }
 
   /** 索引就绪后注入（可为 null：降级为纯 tree-sitter 路径） */
   attachIndex(index: IndexService | null): void {
     this.index = index;
   }
 
+  listProviders(): ContextProviderInfo[] {
+    return this.providers.map((p) => ({
+      id: p.id,
+      displayName: p.displayName,
+      description: p.description,
+      enabled: !this.disabled.has(p.id),
+    }));
+  }
+
+  setProviderEnabled(id: string, enabled: boolean): ContextProviderInfo[] {
+    if (!this.providers.some((p) => p.id === id)) throw new Error(`未知 ContextProvider: ${id}`);
+    if (enabled) this.disabled.delete(id);
+    else this.disabled.add(id);
+    this.preferences.setProviderEnabled(id, enabled);
+    return this.listProviders();
+  }
+
   async build(scope: AskScope, question: string): Promise<BuiltContext> {
-    // 回答规范经 pi --append-system-prompt 注入（prompt-spec.ts），消息体只带上下文与问题
-    const parts: string[] = [];
-    if (scope.type === "project") {
-      parts.push(...(await this.projectContext(question)));
-    } else {
-      parts.push(...(await this.scopedContext(scope, question)));
+    const ctx = this.createBuildContext(scope, question);
+    const sections: ContextSection[] = [];
+    for (const provider of this.providers) {
+      if (this.disabled.has(provider.id) || !provider.supports(scope)) continue;
+      try {
+        sections.push(...(await provider.provide(ctx)));
+      } catch {
+        /* 单个 provider 失败不影响其他上下文来源 */
+      }
     }
+    sections.sort((a, b) => b.priority - a.priority);
+    const parts = this.budgetSections(sections);
     parts.push(`## 用户问题\n\n${question}`);
     const body = parts.join("\n\n");
     return {
       message: body,
       tokenEstimate: estimateTokens(body),
+      sections: sections.map((s) => s.id),
     };
   }
 
-  private async scopedContext(
-    scope: Exclude<AskScope, { type: "project" }>,
-    question: string,
-  ): Promise<string[]> {
-    const doc = await this.workspace.readFile(scope.path);
-    const version = await this.workspace.fileVersion(scope.path);
-    const out: string[] = [];
-
-    if (scope.type === "file") {
-      out.push(this.codeBlock(scope.path, doc.text, 0, this.lineCount(doc.text)));
-      return this.budgeted(out);
-    }
-
-    if (scope.type === "block") {
-      const { start, end } = scope.range;
-      const enclosing = await TreeSitterService.symbolAtPosition(
-        scope.path,
-        doc.text,
-        version,
-        start,
-      );
-      const header = enclosing
-        ? `（位于 ${enclosing.kind} \`${enclosing.signature}\` 内）`
-        : "";
-      out.push(`## 目标代码块 ${header}`);
-      out.push(this.codeBlock(scope.path, doc.text, start.line, end.line));
-      if (enclosing) {
-        out.push(`## 所属符号签名\n\n\`\`\`\n${enclosing.signature}\n\`\`\``);
+  private createBuildContext(scope: AskScope, question: string): ContextBuildContext {
+    const docCache = new Map<string, Promise<{ doc: Awaited<ReturnType<WorkspaceService["readFile"]>>; version: number }>>();
+    const symbolCache = new Map<string, Promise<SymbolNode[]>>();
+    const readDoc = (relPath: string) => {
+      let p = docCache.get(relPath);
+      if (!p) {
+        p = (async () => {
+          const doc = await this.workspace.readFile(relPath);
+          const version = await this.workspace.fileVersion(relPath);
+          return { doc, version };
+        })();
+        docCache.set(relPath, p);
       }
-      return this.budgeted(out);
-    }
-
-    // class / function：按 symbolId 取符号全文
-    const symbols = await TreeSitterService.getSymbols(scope.path, doc.text, version);
-    const sym = TreeSitterService.findById(symbols, scope.symbolId);
-    if (!sym) {
-      out.push(`## 目标代码\n\n（未找到符号 ${scope.symbolId}，以下为整个文件）`);
-      out.push(this.codeBlock(scope.path, doc.text, 0, this.lineCount(doc.text)));
-      return this.budgeted(out);
-    }
-
-    const kindLabel = scope.type === "class" ? "目标类/结构" : "目标函数";
-    out.push(`## ${kindLabel}：\`${sym.signature}\``);
-    out.push(this.codeBlock(scope.path, doc.text, sym.fullRange.start.line, sym.fullRange.end.line));
-
-    if (scope.type === "function") {
-      const parentClass = this.findParentClass(symbols, sym.id);
-      if (parentClass) {
-        out.push(`## 所属类签名\n\n\`\`\`\n${parentClass.signature}\n\`\`\``);
-        const siblings = parentClass.children
-          .filter((c) => c.id !== sym.id && (c.kind === "method" || c.kind === "function"))
-          .slice(0, 12)
-          .map((c) => `- \`${c.signature}\``)
-          .join("\n");
-        if (siblings) out.push(`## 同类其他方法（仅签名）\n\n${siblings}`);
+      return p;
+    };
+    const symbolsOf = (relPath: string) => {
+      let p = symbolCache.get(relPath);
+      if (!p) {
+        p = (async () => {
+          const { doc, version } = await readDoc(relPath);
+          return TreeSitterService.getSymbols(relPath, doc.text, version);
+        })();
+        symbolCache.set(relPath, p);
       }
-    }
-    // 混合检索补充其他文件的相关片段（目标文件之外）
-    if (this.index) {
-      const hits = this.index.search(question, 3).filter((h) => h.path !== scope.path);
-      if (hits.length > 0) {
-        const snippets = hits
-          .map(
-            (h) =>
-              `### [${h.path}:${h.startLine + 1}-${h.endLine + 1}]${h.name ? ` ${h.name}` : ""}\n\`\`\`\n${h.snippet}\n\`\`\``,
-          )
-          .join("\n\n");
-        out.push(`## 问题相关的其他代码片段（混合检索）\n\n${snippets}`);
-      }
-    }
-    return this.budgeted(out);
+      return p;
+    };
+    return {
+      scope,
+      question,
+      workspace: this.workspace,
+      index: this.index,
+      notes: this.notes,
+      readDoc,
+      symbolsOf,
+    };
   }
 
-  /** 项目级：Repo Map + 混合检索（设计文档 5.5/5.6；无索引时降级为文件树摘要） */
-  private async projectContext(question: string): Promise<string[]> {
-    if (this.index) {
-      const out: string[] = [];
-      out.push("```text\n" + buildRepoMap(this.index, { budget: 4000, focusQuery: question }) + "\n```");
-      const hits = this.index.search(question, 5);
-      if (hits.length > 0) {
-        const snippets = hits
-          .map(
-            (h) =>
-              `### [${h.path}:${h.startLine + 1}-${h.endLine + 1}]${h.name ? ` ${h.name}` : ""}\n\`\`\`\n${h.snippet}\n\`\`\``,
-          )
-          .join("\n\n");
-        out.push(`## 与问题相关的代码片段（混合检索）\n\n${snippets}`);
-      }
-      return this.budgeted(out);
-    }
-    const files = await this.collectFiles(".", 0, 400);
-    return [
-      "## 项目结构（文件列表摘要）",
-      "```",
-      files.join("\n"),
-      "```",
-      "> 索引尚未就绪，暂无 Repo Map 与语义检索结果。",
-    ];
-  }
-
-  private async collectFiles(relPath: string, depth: number, cap: number): Promise<string[]> {
-    if (depth > 4 || cap <= 0) return [];
-    const nodes = await this.workspace.getTree(relPath || ".", 1);
-    const out: string[] = [];
-    let budget = cap;
-    for (const n of nodes) {
-      if (budget <= 0) break;
-      if (n.kind === "directory") {
-        out.push(`${"  ".repeat(depth)}${n.name}/`);
-        const sub = await this.collectFiles(n.path, depth + 1, budget - 1);
-        budget -= sub.length;
-        out.push(...sub);
-      } else {
-        out.push(`${"  ".repeat(depth)}${n.name}`);
-        budget -= 1;
-      }
-    }
-    return out;
-  }
-
-  private codeBlock(path: string, text: string, startLine: number, endLine: number): string {
-    const lines = text.split("\n");
-    const slice = lines.slice(startLine, endLine + 1).join("\n");
-    return `### [${path}:${startLine + 1}-${Math.min(endLine + 1, lines.length)}]\n\n\`\`\`\n${slice}\n\`\`\``;
-  }
-
-  private lineCount(text: string): number {
-    return Math.max(0, text.split("\n").length - 1);
-  }
-
-  private budgeted(parts: string[]): string[] {
-    const joined = parts.join("\n\n");
-    const total = estimateTokens(joined);
-    if (total <= CONTEXT_BUDGET) return parts;
-    // 低优先级在前的数组顺序即优先级从高到低；从尾部截
+  /** 按优先级保留，超预算时截断并显式标注 */
+  private budgetSections(sections: ContextSection[]): string[] {
     const kept: string[] = [];
     let used = 0;
-    for (const p of parts) {
-      const cost = estimateTokens(p);
-      if (used + cost > CONTEXT_BUDGET) {
-        kept.push(`> …上下文超预算，已省略部分段落（共约 ${total} tokens，预算 ${CONTEXT_BUDGET}）…`);
-        break;
+    for (let i = 0; i < sections.length; i++) {
+      const text = renderSection(sections[i]);
+      const cost = estimateTokens(text);
+      if (used + cost <= CONTEXT_BUDGET) {
+        kept.push(text);
+        used += cost;
+        continue;
       }
-      used += cost;
-      kept.push(p);
+      const remaining = CONTEXT_BUDGET - used;
+      if (remaining > 200) {
+        const truncated = truncateLines(sections[i].content, remaining - 120);
+        kept.push(
+          renderSection({
+            ...sections[i],
+            content: `${truncated}\n\n> …本节超预算，已省略剩余内容…`,
+          }),
+        );
+      }
+      const omitted = sections.length - i;
+      kept.push(`> …上下文超预算，已省略其余 ${omitted} 个段落…`);
+      break;
     }
     return kept;
   }
-
-  private findParentClass(symbols: SymbolNode[], id: string): SymbolNode | null {
-    for (const s of symbols) {
-      if (s.children.some((c) => c.id === id)) {
-        return s.kind === "class" || s.kind === "interface" || s.kind === "struct" ? s : null;
-      }
-      const inner = this.findParentClass(s.children, id);
-      if (inner) return inner;
-    }
-    return null;
-  }
 }
 
-export type { TextDocument };
+function renderSection(section: ContextSection): string {
+  return section.title ? `## ${section.title}\n\n${section.content}` : section.content;
+}
+
+function truncateLines(text: string, budget: number): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let used = 0;
+  let omitted = 0;
+  for (const line of lines) {
+    const cost = estimateTokens(line) + 1;
+    if (used + cost > budget) {
+      omitted += 1;
+      continue;
+    }
+    used += cost;
+    out.push(line);
+  }
+  if (omitted > 0) out.push(`…省略 ${omitted} 行…`);
+  return out.join("\n");
+}

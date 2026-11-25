@@ -46,7 +46,7 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
 
 未配置 provider 时提问会返回错误提示，阅读/大纲/高亮功能不受影响。
 
-## 已实现（M1 + M2 + M3）
+## 已实现（M1–M4）
 
 - 打开项目目录、文件树（.gitignore / 内置忽略规则过滤）
 - Monaco 只读代码视图（多语言高亮）
@@ -67,11 +67,22 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
   索引重建
 - **打包**：electron-builder 配置（macOS dmg / Windows nsis / Linux AppImage），`pnpm dist` 先构建
   未签名包
+- **笔记/标注**：选中代码 / 光标所在函数 / AI 回答一键存为笔记，落盘项目侧
+  `.guanzhao/notes.json`（随代码库共享）；右侧「笔记」标签页浏览/编辑/删除，Monaco 行号槽标记，
+  点击跳转锚点。
+- **插件化 ContextProvider**：ContextBuilder 改为「编排器 + Provider 注册表」，内置
+  `scope-code` / `symbol-structure` / `repo-map` / `project-files` / `retrieval` / `notes`；
+  设置页可逐项启停，
+  偏好持久化到 `userData/preferences.json`，超预算仍显式标注省略。新增上下文来源只需实现
+  `ContextProvider` 并注册。
+- **pi 会话隔离与完整回放**：每次新对话通过 `newSession` 获得干净上下文（多轮自动复用，
+  历史会话按路径 `switchSession`）；记录 pi JSONL 路径，历史面板解析 JSONL 完整回放
+  （文本/思考/工具调用与结果/压缩摘要 + token 用量），文件缺失时回退索引快照。
 
-## 规划中（M4+）
+## 规划中
 
-向量检索增强（当前为 FTS5 + 符号名混合）、pi 会话 JSONL 完整回放、多根工作区、
-笔记/标注、代码签名与自动更新。
+向量检索增强（当前为 FTS5 + 符号名混合）、多根工作区、Web 版（CodeMirror 轻量内核复用）、
+代码签名与自动更新。
 
 ## 版本约束备忘
 

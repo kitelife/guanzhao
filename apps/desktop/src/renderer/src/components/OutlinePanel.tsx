@@ -31,13 +31,13 @@ function SymbolRow({ sym, depth }: { sym: SymbolNode; depth: number }) {
   );
 }
 
-export function OutlinePanel() {
+export function OutlinePanel({ embedded = false }: { embedded?: boolean }) {
   const symbols = useApp((s) => s.currentSymbols);
   const currentDoc = useApp((s) => s.currentDoc);
   if (!currentDoc) return <div className="panel-empty narrow">大纲</div>;
   return (
     <div className="panel">
-      <div className="panel-title">结构大纲</div>
+      {!embedded && <div className="panel-title">结构大纲</div>}
       <div className="tree-scroll">
         {symbols.length === 0 ? (
           <div className="hint padded">未识别到符号（语言暂不支持或文件为空）</div>

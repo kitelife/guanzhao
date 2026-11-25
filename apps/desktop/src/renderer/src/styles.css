@@ -528,3 +528,296 @@ button.ghost:hover {
   overflow: auto;
   white-space: pre-wrap;
 }
+
+/* ---------------------------------------------------------------- M4：右侧标签页 */
+.right-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.tab-bar {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  flex: 1;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--fg-dim);
+  font-size: 11.5px;
+  padding: 8px 4px;
+  cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+}
+.tab:hover {
+  color: var(--fg);
+}
+.tab.active {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+.tab-badge {
+  font-size: 10px;
+  color: var(--fg-dim);
+  background: var(--bg-row);
+  border-radius: 8px;
+  padding: 0 5px;
+  min-width: 16px;
+}
+.tab-body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 笔记面板 */
+.notes-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.notes-toolbar .scope-select {
+  margin-left: 0;
+}
+.note-row {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.note-row:hover {
+  background: var(--bg-row);
+}
+.note-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.note-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.note-loc {
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 45%;
+}
+.note-body {
+  color: var(--fg-dim);
+  margin-top: 3px;
+  line-height: 1.5;
+  max-height: 48px;
+  overflow: hidden;
+}
+.note-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--fg-dim);
+  font-size: 10px;
+}
+.note-actions {
+  margin-left: auto;
+  display: none;
+  gap: 4px;
+}
+.note-row:hover .note-actions {
+  display: inline-flex;
+}
+.note-tag {
+  color: var(--accent);
+}
+.badge-note {
+  background: #1d2a3d;
+  color: var(--accent);
+}
+
+/* 笔记编辑器弹层 */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 120;
+}
+.note-editor {
+  width: 620px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.note-editor-body {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+.note-anchor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-dim);
+  font-size: 11.5px;
+}
+.note-anchor code {
+  font-family: var(--font-mono);
+  background: var(--bg-row);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+}
+.field input,
+.field textarea {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+}
+.field textarea {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+  line-height: 1.6;
+}
+.field input:focus,
+.field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.note-source {
+  font-size: 11.5px;
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+}
+.note-source summary {
+  cursor: pointer;
+  color: var(--fg);
+}
+.note-source-q,
+.note-source-a {
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+.note-editor-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* 代码视图笔记装饰 */
+.note-glyph::before {
+  content: "✎";
+  color: var(--accent);
+  font-size: 11px;
+  display: block;
+  text-align: center;
+  line-height: 20px;
+}
+.codeview-header .spacer {
+  flex: 1;
+}
+.codeview-header .path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 回放消息 */
+.msg-model {
+  margin-left: 6px;
+  font-weight: 400;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--fg-dim);
+}
+.msg-thinking {
+  margin: 4px 0;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+}
+.msg-thinking summary {
+  cursor: pointer;
+}
+.msg-thinking pre,
+.tool-output {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.msg-tool {
+  margin-bottom: 8px;
+}
+.msg-tool summary {
+  cursor: pointer;
+}
+.msg-system .msg-body {
+  color: var(--fg-dim);
+  font-size: 11.5px;
+  font-style: italic;
+}
+.tool-error {
+  border-color: var(--error);
+  color: var(--error);
+}
+.msg-actions {
+  margin-top: 6px;
+}
+
+/* 设置项 */
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 180px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.provider-desc {
+  flex: 1;
+  font-size: 11px;
+  line-height: 1.5;
+}

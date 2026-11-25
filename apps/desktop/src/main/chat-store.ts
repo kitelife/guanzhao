@@ -28,6 +28,8 @@ export interface StoredSession {
   id: string;
   title: string;
   createdAt: number;
+  /** pi 侧 JSONL 路径（完整回放用） */
+  piSessionPath?: string | null;
 }
 
 export interface StoredMessage {
@@ -47,12 +49,35 @@ export class ChatStore {
     this.db.exec(DDL);
   }
 
-  upsertSession(id: string, workspaceId: string, title: string, piSessionPath = ""): void {
+  /** 仅首次创建；多轮提问不覆盖标题与创建时间 */
+  ensureSession(id: string, workspaceId: string, title: string, piSessionPath = ""): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO chat_session (id, workspace_id, title, pi_session_path, created_at) VALUES (?,?,?,?,?)",
+        "INSERT OR IGNORE INTO chat_session (id, workspace_id, title, pi_session_path, created_at) VALUES (?,?,?,?,?)",
       )
       .run(id, workspaceId, title.slice(0, 80), piSessionPath, Date.now());
+  }
+
+  setPiSessionPath(id: string, piSessionPath: string): void {
+    this.db
+      .prepare("UPDATE chat_session SET pi_session_path = ? WHERE id = ?")
+      .run(piSessionPath, id);
+  }
+
+  getSession(id: string): StoredSession | null {
+    const row = this.db
+      .prepare(
+        "SELECT id, title, created_at AS createdAt, pi_session_path AS piSessionPath FROM chat_session WHERE id = ?",
+      )
+      .get(id) as StoredSession | undefined;
+    return row ?? null;
+  }
+
+  getPiSessionPath(id: string): string | null {
+    const row = this.db
+      .prepare("SELECT pi_session_path AS p FROM chat_session WHERE id = ?")
+      .get(id) as { p?: string | null } | undefined;
+    return row?.p ?? null;
   }
 
   addMessage(msg: {
@@ -73,7 +98,7 @@ export class ChatStore {
   listSessions(workspaceId: string): StoredSession[] {
     return this.db
       .prepare(
-        "SELECT id, title, created_at AS createdAt FROM chat_session WHERE workspace_id = ? ORDER BY created_at DESC",
+        "SELECT id, title, created_at AS createdAt, pi_session_path AS piSessionPath FROM chat_session WHERE workspace_id = ? ORDER BY created_at DESC",
       )
       .all(workspaceId) as unknown as StoredSession[];
   }

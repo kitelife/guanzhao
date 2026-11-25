@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { ChatPanel } from "./components/ChatPanel";
 import { CodeView } from "./components/CodeView";
 import { FileTree } from "./components/FileTree";
-import { OutlinePanel } from "./components/OutlinePanel";
-import { ProblemsPanel } from "./components/ProblemsPanel";
+import { NoteEditor } from "./components/NoteEditor";
+import { RightPanel } from "./components/RightPanel";
 import { SettingsPane } from "./components/SettingsPane";
 import { useApp } from "./stores";
 
@@ -13,6 +13,7 @@ export default function App() {
   const handleStreamEvent = useApp((s) => s.handleStreamEvent);
   const handleIndexProgress = useApp((s) => s.handleIndexProgress);
   const handleDiagnosticsEvent = useApp((s) => s.handleDiagnosticsEvent);
+  const refreshNotes = useApp((s) => s.refreshNotes);
   const indexProgress = useApp((s) => s.indexProgress);
   const indexDone = useApp((s) => s.indexDone);
   const lastError = useApp((s) => s.lastError);
@@ -23,9 +24,10 @@ export default function App() {
       window.guanzhao.chat.onEvent(handleStreamEvent),
       window.guanzhao.index.onProgress(handleIndexProgress),
       window.guanzhao.lsp.onDiagnostics(handleDiagnosticsEvent),
+      window.guanzhao.notes.onChanged(() => void refreshNotes()),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [handleStreamEvent, handleIndexProgress, handleDiagnosticsEvent]);
+  }, [handleStreamEvent, handleIndexProgress, handleDiagnosticsEvent, refreshNotes]);
 
   return (
     <div className="app">
@@ -72,15 +74,13 @@ export default function App() {
           <CodeView />
         </main>
         <aside className="outline">
-          <div className="outline-split">
-            <OutlinePanel />
-            <ProblemsPanel />
-          </div>
+          <RightPanel />
         </aside>
         <aside className="chat">
           <ChatPanel />
         </aside>
       </div>
+      <NoteEditor />
     </div>
   );
 }

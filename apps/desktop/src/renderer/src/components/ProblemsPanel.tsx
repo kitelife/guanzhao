@@ -16,7 +16,7 @@ const SEV_CLASS: Record<number, string> = {
   4: "sev-hint",
 };
 
-export function ProblemsPanel() {
+export function ProblemsPanel({ embedded = false }: { embedded?: boolean }) {
   const diagnosticsByPath = useApp((s) => s.diagnosticsByPath);
   const openFileAt = useApp((s) => s.openFileAt);
   const entries = Object.entries(diagnosticsByPath).filter(([, ds]) => ds.length > 0);
@@ -24,7 +24,7 @@ export function ProblemsPanel() {
 
   return (
     <div className="panel problems-panel">
-      <div className="panel-title">问题（{total}）</div>
+      {!embedded && <div className="panel-title">问题（{total}）</div>}
       <div className="tree-scroll">
         {entries.length === 0 ? (
           <div className="hint padded">已打开文件暂无诊断（LSP 未就绪或无问题）</div>

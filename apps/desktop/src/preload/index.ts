@@ -25,6 +25,7 @@ const api: GuanzhaoAPI = {
     abort: (sessionId: string) => ipcRenderer.invoke(IPC.chatAbort, sessionId),
     listSessions: () => ipcRenderer.invoke(IPC.chatListSessions),
     listMessages: (sessionId: string) => ipcRenderer.invoke(IPC.chatListMessages, sessionId),
+    replay: (sessionId: string) => ipcRenderer.invoke(IPC.chatReplay, sessionId),
     saveAssistant: (sessionId: string, content: string) =>
       ipcRenderer.invoke(IPC.chatSaveAssistant, sessionId, content),
     onEvent: (cb: (e: ChatStreamEvent) => void) => {
@@ -58,6 +59,21 @@ const api: GuanzhaoAPI = {
     installLsp: (command: string) => ipcRenderer.invoke(IPC.settingsInstallLsp, command),
     piStatus: () => ipcRenderer.invoke(IPC.settingsPiStatus),
     rebuildIndex: () => ipcRenderer.invoke(IPC.settingsRebuildIndex),
+    contextProviders: () => ipcRenderer.invoke(IPC.settingsContextProviders),
+    setContextProvider: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke(IPC.settingsSetContextProvider, id, enabled),
+  },
+  notes: {
+    list: (path?: string) => ipcRenderer.invoke(IPC.notesList, path),
+    get: (id: string) => ipcRenderer.invoke(IPC.notesGet, id),
+    create: (input) => ipcRenderer.invoke(IPC.notesCreate, input),
+    update: (id: string, patch) => ipcRenderer.invoke(IPC.notesUpdate, id, patch),
+    remove: (id: string) => ipcRenderer.invoke(IPC.notesRemove, id),
+    onChanged: (cb: () => void) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC.notesChanged, listener);
+      return () => ipcRenderer.removeListener(IPC.notesChanged, listener);
+    },
   },
 };
 

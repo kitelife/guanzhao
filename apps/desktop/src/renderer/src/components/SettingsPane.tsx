@@ -2,18 +2,24 @@
  * 设置页（M3）：language server 状态/安装引导、pi 配置状态、索引管理。
  */
 import { useEffect, useState } from "react";
-import type { LspServerStatus, PiStatus } from "@guanzhao/protocol";
+import type { ContextProviderInfo, LspServerStatus, PiStatus } from "@guanzhao/protocol";
 import { useApp } from "../stores";
 
 export function SettingsPane({ onClose }: { onClose: () => void }) {
   const [lspList, setLspList] = useState<LspServerStatus[]>([]);
   const [pi, setPi] = useState<PiStatus | null>(null);
+  const [providers, setProviders] = useState<ContextProviderInfo[]>([]);
   const [installing, setInstalling] = useState<string | null>(null);
   const [installOutput, setInstallOutput] = useState("");
 
   const refresh = async () => {
     setLspList(await window.guanzhao.settings.lspStatus());
     setPi(await window.guanzhao.settings.piStatus());
+    setProviders(await window.guanzhao.settings.contextProviders());
+  };
+
+  const toggleProvider = async (p: ContextProviderInfo) => {
+    setProviders(await window.guanzhao.settings.setContextProvider(p.id, !p.enabled));
   };
   useEffect(() => {
     void refresh();
@@ -104,6 +110,29 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
           <p className="hint">
             模型与 API Key 由 pi 管理：在终端运行 <code>pi</code> 并执行 <code>/login</code> 连接订阅或
             API key（或配置 Ollama 等 OpenAI 兼容端点）。密钥保存在 pi 的凭证目录，不经本应用。
+          </p>
+        </section>
+
+        <section className="settings-section">
+          <h3>上下文提供者（ContextProvider）</h3>
+          <div className="settings-table">
+            {providers.map((p) => (
+              <div key={p.id} className="settings-row">
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={p.enabled}
+                    onChange={() => void toggleProvider(p)}
+                  />
+                  <span className="settings-name">{p.displayName}</span>
+                </label>
+                <span className="hint provider-desc">{p.description}</span>
+              </div>
+            ))}
+          </div>
+          <p className="hint">
+            提问时按顺序运行启用的 provider，超预算从低优先级段落截断并标注省略。
+            新增上下文来源 = 实现 ContextProvider 并注册，无需改核心逻辑。
           </p>
         </section>
 

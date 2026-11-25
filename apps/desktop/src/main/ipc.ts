@@ -2,19 +2,37 @@
  * IPC 注册 —— 所有跨进程调用的唯一入口（channel 常量来自 protocol）。
  */
 import { BrowserWindow, ipcMain } from "electron";
-import { IPC, type AskRequest, type Position } from "@guanzhao/protocol";
+import {
+  IPC,
+  NoteCreateInputSchema,
+  NoteUpdateInputSchema,
+  type AskRequest,
+  type NoteCreateInput,
+  type NoteUpdateInput,
+  type Position,
+} from "@guanzhao/protocol";
 import { TreeSitterService } from "@guanzhao/treesitter";
 import type { ChatService } from "./chat";
+import type { ContextBuilder } from "./context-builder";
 import type { IndexRuntime } from "./indexing";
 import type { LspManager } from "./lsp/manager";
+import type { NotesStore } from "./notes-store";
 import { installLsp, lspServerStatus, piStatus } from "./settings";
 import type { WorkspaceService } from "./workspace";
+
+function broadcast(channel: string, ...args: unknown[]): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send(channel, ...args);
+  }
+}
 
 export function registerIpc(
   workspace: WorkspaceService,
   chat: ChatService,
   lsp: LspManager,
   indexing: IndexRuntime,
+  notes: NotesStore,
+  contextBuilder: ContextBuilder,
   onOpened: (rootPath: string) => void,
 ): void {
   ipcMain.handle(IPC.workspaceOpen, async (_e, dir?: string) => {
@@ -45,9 +63,29 @@ export function registerIpc(
   ipcMain.handle(IPC.chatAbort, async (_e, sessionId: string) => chat.abort(sessionId));
   ipcMain.handle(IPC.chatListSessions, async () => chat.listSessions());
   ipcMain.handle(IPC.chatListMessages, async (_e, sessionId: string) => chat.listMessages(sessionId));
+  ipcMain.handle(IPC.chatReplay, async (_e, sessionId: string) => chat.replay(sessionId));
   ipcMain.handle(IPC.chatSaveAssistant, async (_e, sessionId: string, content: string) =>
     chat.saveAssistant(sessionId, content),
   );
+
+  // ---------------------------------------------------------------- 笔记
+  const notifyNotes = () => broadcast(IPC.notesChanged);
+  ipcMain.handle(IPC.notesList, async (_e, relPath?: string) => notes.list(relPath));
+  ipcMain.handle(IPC.notesGet, async (_e, id: string) => notes.get(id));
+  ipcMain.handle(IPC.notesCreate, async (_e, input: NoteCreateInput) => {
+    const note = notes.create(NoteCreateInputSchema.parse(input));
+    notifyNotes();
+    return note;
+  });
+  ipcMain.handle(IPC.notesUpdate, async (_e, id: string, patch: NoteUpdateInput) => {
+    const note = notes.update(id, NoteUpdateInputSchema.parse(patch));
+    notifyNotes();
+    return note;
+  });
+  ipcMain.handle(IPC.notesRemove, async (_e, id: string) => {
+    notes.remove(id);
+    notifyNotes();
+  });
 
   ipcMain.handle(IPC.lspHover, async (_e, relPath: string, position: Position) => {
     const doc = await workspace.readFile(relPath);
@@ -79,6 +117,10 @@ export function registerIpc(
   ipcMain.handle(IPC.settingsLspStatus, async () => lspServerStatus(lsp.status().map((s) => s.languageId)));
   ipcMain.handle(IPC.settingsInstallLsp, async (_e, command: string) => installLsp(command));
   ipcMain.handle(IPC.settingsPiStatus, async () => piStatus());
+  ipcMain.handle(IPC.settingsContextProviders, async () => contextBuilder.listProviders());
+  ipcMain.handle(IPC.settingsSetContextProvider, async (_e, id: string, enabled: boolean) =>
+    contextBuilder.setProviderEnabled(id, enabled),
+  );
   ipcMain.handle(IPC.settingsRebuildIndex, async () => {
     await indexing.rebuild((p) => {
       for (const win of BrowserWindow.getAllWindows()) {

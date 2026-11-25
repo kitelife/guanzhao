@@ -84,11 +84,78 @@ export interface PiStatus {
   configDir: string;
 }
 
+/** M4：可插拔上下文提供者（内置注册表，设置页可启停） */
+export interface ContextProviderInfo {
+  id: string;
+  displayName: string;
+  description: string;
+  enabled: boolean;
+}
+
 export interface SettingsApi {
   lspStatus(): Promise<LspServerStatus[]>;
   installLsp(command: string): Promise<{ ok: boolean; output: string }>;
   piStatus(): Promise<PiStatus>;
   rebuildIndex(): Promise<void>;
+  contextProviders(): Promise<ContextProviderInfo[]>;
+  setContextProvider(id: string, enabled: boolean): Promise<ContextProviderInfo[]>;
+}
+
+// ---------------------------------------------------------------- 笔记 / 标注（M4）
+
+export const NoteAnchorSchema = z.object({
+  /** 相对工作区根的路径 */
+  path: z.string(),
+  /** 0-based，含端点 */
+  startLine: z.number().int().nonnegative(),
+  endLine: z.number().int().nonnegative(),
+});
+export type NoteAnchor = z.infer<typeof NoteAnchorSchema>;
+
+export const CodeNoteSchema = z.object({
+  id: z.string(),
+  /** 省略表示项目级笔记（无代码锚点） */
+  anchor: NoteAnchorSchema.optional(),
+  title: z.string(),
+  /** Markdown 正文 */
+  body: z.string(),
+  /** AI 问答笔记：原始问题 / 回答 */
+  question: z.string().optional(),
+  answer: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type CodeNote = z.infer<typeof CodeNoteSchema>;
+
+export const NoteCreateInputSchema = z.object({
+  anchor: NoteAnchorSchema.optional(),
+  title: z.string().min(1),
+  body: z.string().default(""),
+  tags: z.array(z.string()).default([]),
+  question: z.string().optional(),
+  answer: z.string().optional(),
+});
+export type NoteCreateInput = z.infer<typeof NoteCreateInputSchema>;
+
+export const NoteUpdateInputSchema = z.object({
+  /** null 表示移除锚点（转为项目级笔记） */
+  anchor: NoteAnchorSchema.nullable().optional(),
+  title: z.string().min(1).optional(),
+  body: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  question: z.string().nullable().optional(),
+  answer: z.string().nullable().optional(),
+});
+export type NoteUpdateInput = z.infer<typeof NoteUpdateInputSchema>;
+
+export interface NotesApi {
+  list(path?: string): Promise<CodeNote[]>;
+  get(id: string): Promise<CodeNote | null>;
+  create(input: NoteCreateInput): Promise<CodeNote>;
+  update(id: string, patch: NoteUpdateInput): Promise<CodeNote>;
+  remove(id: string): Promise<void>;
+  onChanged(cb: () => void): () => void;
 }
 
 // ---------------------------------------------------------------- 索引（M2）
@@ -197,6 +264,41 @@ export interface StoredMessage {
   createdAt: number;
 }
 
+// ---------------------------------------------------------------- 会话完整回放（M4）
+
+export interface ReplayToolCall {
+  id: string;
+  name: string;
+  /** JSON 字符串（超长会被截断并标注） */
+  arguments?: string;
+}
+
+export interface ReplayMessage {
+  id: string;
+  role: "user" | "assistant" | "toolResult" | "system";
+  content: string;
+  /** 模型思考内容（若有） */
+  thinking?: string;
+  toolCalls?: ReplayToolCall[];
+  toolName?: string;
+  isError?: boolean;
+  model?: string;
+  timestamp: number;
+}
+
+/** pi 会话 JSONL 的完整回放（消息真相源），缺失时 ChatStore 索引兜底 */
+export interface SessionReplay {
+  sessionId: string;
+  title: string;
+  piSessionId?: string;
+  createdAt?: number;
+  messages: ReplayMessage[];
+  /** 会话累计用量（pi 消息 usage 求和） */
+  usage?: { input: number; output: number; total: number; cost: number };
+  /** true = 由 ChatStore 索引兜底（非 JSONL 完整回放） */
+  fromIndex?: boolean;
+}
+
 // ---------------------------------------------------------------- IPC 契约
 
 export interface WorkspaceApi {
@@ -217,6 +319,8 @@ export interface ChatApi {
   abort(sessionId: string): Promise<void>;
   listSessions(): Promise<SessionMeta[]>;
   listMessages(sessionId: string): Promise<StoredMessage[]>;
+  /** pi JSONL 完整回放（含工具调用/思考/压缩摘要） */
+  replay(sessionId: string): Promise<SessionReplay>;
   saveAssistant(sessionId: string, content: string): Promise<void>;
   onEvent(cb: (e: ChatStreamEvent) => void): () => void;
 }
@@ -229,6 +333,7 @@ export interface GuanzhaoAPI {
   lsp: LspApi;
   index: IndexApi;
   settings: SettingsApi;
+  notes: NotesApi;
 }
 
 export const IPC = {
@@ -242,6 +347,7 @@ export const IPC = {
   chatAbort: "chat:abort",
   chatListSessions: "chat:listSessions",
   chatListMessages: "chat:listMessages",
+  chatReplay: "chat:replay",
   chatSaveAssistant: "chat:saveAssistant",
   chatEvent: "chat:event",
   lspHover: "lsp:hover",
@@ -256,4 +362,12 @@ export const IPC = {
   settingsInstallLsp: "settings:installLsp",
   settingsPiStatus: "settings:piStatus",
   settingsRebuildIndex: "settings:rebuildIndex",
+  settingsContextProviders: "settings:contextProviders",
+  settingsSetContextProvider: "settings:setContextProvider",
+  notesList: "notes:list",
+  notesGet: "notes:get",
+  notesCreate: "notes:create",
+  notesUpdate: "notes:update",
+  notesRemove: "notes:remove",
+  notesChanged: "notes:changed",
 } as const;
