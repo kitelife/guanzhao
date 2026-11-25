@@ -16,7 +16,7 @@ import { protectMath, remarkMath } from "./math-plugin";
 import { remarkSvg } from "./svg-plugin";
 import { useApp } from "../stores/app";
 
-const REF_SPEC = "[\\w./\\\\-]+:\\d+-\\d+";
+const REF_SPEC = "[\\w./\\\\-]+:\\d+(?:-\\d+)?";
 const REF_SPEC_RE = new RegExp(`^${REF_SPEC}$`);
 /**
  * One pass over each line, matching in priority order:
@@ -70,10 +70,12 @@ export function renderWithRefs(content: string) {
         a: ({ children, href }) => {
           if (href?.startsWith("ref:")) {
             const spec = href.slice(4);
-            const m = spec.match(/^(.+):(\d+)-(\d+)$/);
+            const m = spec.match(/^(.+):(\d+)(?:-(\d+))?$/);
             const jump = () => {
               if (m) {
-                void useApp.getState().openFileAt(m[1], Number(m[2]) - 1, Number(m[3]) - 1);
+                const start = Number(m[2]) - 1;
+                const end = m[3] ? Number(m[3]) - 1 : start;
+                void useApp.getState().openFileAt(m[1], start, end);
               } else {
                 void useApp.getState().openFile(spec.split(":")[0]);
               }

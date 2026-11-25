@@ -1,9 +1,16 @@
 /**
- * Markdown embed rendering: KaTeX inline/block math and SVG diagrams.
+ * Markdown embed rendering: KaTeX inline/block math, SVG diagrams and highlighted code blocks.
  */
 import { useEffect, useMemo, useState, type ComponentPropsWithoutRef } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import {
+  escapeCodeText,
+  highlightCode,
+  highlightCodeSync,
+  languageIdFor,
+  languageLabel,
+} from "./highlight";
 
 interface HastNode {
   type: string;
@@ -127,6 +134,65 @@ type MarkdownPreProps = ComponentPropsWithoutRef<"pre"> & {
   node?: { children?: HastNode[] };
 };
 
+const FENCE_LANG_RE = /(?:^|\s)language-([^\s]+)/;
+
+/**
+ * Fenced code block with a language badge and copy button.
+ *
+ * Highlighting is asynchronous only for the first block of a given language (the Monarch
+ * grammar has to be fetched); `highlightCodeSync` covers every later frame. The rendered HTML
+ * is kept together with the source it was produced from, so a growing streaming block never
+ * shows the previous, shorter content.
+ */
+function CodeBlock({ code, fence }: { code: string; fence?: string }) {
+  const languageId = useMemo(() => languageIdFor(fence), [fence]);
+  const [rendered, setRendered] = useState(() => ({
+    code,
+    html: highlightCodeSync(code, languageId),
+  }));
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void highlightCode(code, languageId).then((html) => {
+      if (!cancelled) setRendered({ code, html });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [code, languageId]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* Clipboard unavailable: stay silent instead of interrupting reading */
+    }
+  };
+
+  const html =
+    rendered.code === code ? rendered.html : highlightCodeSync(code, languageId);
+
+  return (
+    <div className="md-code">
+      <div className="md-code-head">
+        <span className="md-code-lang">{languageLabel(fence)}</span>
+        <button type="button" className="md-code-copy" onClick={() => void copy()}>
+          {copied ? "已复制" : "复制"}
+        </button>
+      </div>
+      <pre className="md-code-pre">
+        <code
+          className={fence ? `language-${fence}` : undefined}
+          dangerouslySetInnerHTML={{ __html: html ?? escapeCodeText(code) }}
+        />
+      </pre>
+    </div>
+  );
+}
+
 export function MarkdownCode({
   className,
   children,
@@ -165,6 +231,10 @@ export function MarkdownPre({
     if (SVG_LANG.test(className) && /<svg\b/i.test(source)) {
       return <SvgDiagram source={source} />;
     }
+  }
+  if (code) {
+    const fence = className?.match(FENCE_LANG_RE)?.[1];
+    return <CodeBlock code={hastTextOf(code).replace(/\r?\n$/, "")} fence={fence} />;
   }
   return <pre {...props}>{children}</pre>;
 }
