@@ -1,6 +1,7 @@
 export { openDb, SCHEMA, type Db } from "./db";
 export {
   IndexService,
+  type EmbeddingProvider,
   type IndexFileMeta,
   type IndexFileSource,
   type IndexProgress,

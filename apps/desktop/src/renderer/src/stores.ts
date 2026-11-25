@@ -8,6 +8,7 @@ import type {
   CodeNote,
   DiagnosticInfo,
   FileNode,
+  IndexProgressEvent,
   NoteAnchor,
   Range,
   SymbolNode,
@@ -50,7 +51,7 @@ interface AppState {
   streaming: boolean;
   pendingScope: "auto" | "file" | "project";
   lastError: string | null;
-  indexProgress: { done: number; total: number; current: string } | null;
+  indexProgress: IndexProgressEvent | null;
   indexDone: boolean;
   diagnosticsByPath: Record<string, DiagnosticInfo[]>;
   /** 引用跳转请求：打开文件后 reveal 并高亮 */
@@ -72,7 +73,7 @@ interface AppState {
   ask: (question: string) => Promise<void>;
   newConversation: () => void;
   handleStreamEvent: (e: ChatStreamEvent) => void;
-  handleIndexProgress: (p: { done: number; total: number; current: string }) => void;
+  handleIndexProgress: (p: IndexProgressEvent) => void;
   handleDiagnosticsEvent: (path: string) => void;
   clearReveal: () => void;
   refreshNotes: () => Promise<void>;
@@ -314,6 +315,15 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   handleIndexProgress: (p) => {
+    if (p.error) {
+      set({ indexProgress: p, lastError: `向量索引失败：${p.error}` });
+      return;
+    }
+    // indexDone 只表示词法索引就绪；向量阶段单独展示
+    if (p.phase === "vector") {
+      set({ indexProgress: p });
+      return;
+    }
     const done = p.total > 0 && p.done >= p.total;
     set({ indexProgress: p, indexDone: done });
   },

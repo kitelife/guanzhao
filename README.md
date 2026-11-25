@@ -46,6 +46,19 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
 
 未配置 provider 时提问会返回错误提示，阅读/大纲/高亮功能不受影响。
 
+### 向量检索（可选）
+
+设置页「向量检索（Embedding）」启用后，后台会把代码块发送到 OpenAI 兼容的
+`POST <endpoint>/embeddings` 做向量化：
+
+- 默认 `http://localhost:11434/v1` + `nomic-embed-text`（Ollama，可全离线）；
+- OpenAI 等云端：填 `https://api.openai.com/v1` + `text-embedding-3-small` 与 API Key；
+- 启用前请确认隐私边界：整库代码块会外发给该端点（本地 Ollama 除外）。
+
+向量存 SQLite（Float32 BLOB），检索时在内存做余弦相似度并与 FTS5 结果 RRF 融合；
+内存索引受 chunk 数（20 万）与元素总量（约 6000 万 float）双重上限约束，超限截断/退回词法检索。
+也可用设置页「测试连接」验证端点后手动「重建向量索引」。
+
 ## 已实现（M1–M4）
 
 - 打开项目目录、文件树（.gitignore / 内置忽略规则过滤）
@@ -78,11 +91,14 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
 - **pi 会话隔离与完整回放**：每次新对话通过 `newSession` 获得干净上下文（多轮自动复用，
   历史会话按路径 `switchSession`）；记录 pi JSONL 路径，历史面板解析 JSONL 完整回放
   （文本/思考/工具调用与结果/压缩摘要 + token 用量），文件缺失时回退索引快照。
+- **向量检索增强（可选）**：设置页启用 OpenAI 兼容 `/embeddings`（默认本地 Ollama
+  `http://localhost:11434/v1` + `nomic-embed-text`）；chunk 向量以 Float32 BLOB 存 SQLite，
+  内存余弦召回与词法结果 RRF 融合；模型变更自动增量重算，端点不可用时静默降级词法检索。
+  API Key 经 safeStorage 加密；MCP `search_code` 仍走词法（不持有查询 embedding 凭证）。
 
 ## 规划中
 
-向量检索增强（当前为 FTS5 + 符号名混合）、多根工作区、Web 版（CodeMirror 轻量内核复用）、
-代码签名与自动更新。
+多根工作区、Web 版（CodeMirror 轻量内核复用）、代码签名与自动更新。
 
 ## 版本约束备忘
 
@@ -91,3 +107,5 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
 - `node:sqlite`（Node ≥ 22.13 内置，含 FTS5）为索引存储；Electron 45 内嵌 Node 满足。
 - LSP 集成测试用 npm 安装的 `typescript-language-server` 与 `pyright`（devDependencies），
   真实进程端到端验证 hover/definition/references。
+- 向量列 `chunk.embedding` 为 Float32 小端 BLOB；进程内余弦索引上限 20 万 chunk（超出退回词法）。
+  未引入 `sqlite-vec`，避免平台二进制分发负担。

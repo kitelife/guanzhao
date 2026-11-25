@@ -7,6 +7,9 @@ import {
   NoteCreateInputSchema,
   NoteUpdateInputSchema,
   type AskRequest,
+  type EmbeddingConfigPatch,
+  type EmbeddingConfigView,
+  type EmbeddingTestInput,
   type NoteCreateInput,
   type NoteUpdateInput,
   type Position,
@@ -14,9 +17,11 @@ import {
 import { TreeSitterService } from "@guanzhao/treesitter";
 import type { ChatService } from "./chat";
 import type { ContextBuilder } from "./context-builder";
+import { createEmbedder, testEmbedding } from "./embedding";
 import type { IndexRuntime } from "./indexing";
 import type { LspManager } from "./lsp/manager";
 import type { NotesStore } from "./notes-store";
+import type { PreferencesStore } from "./preferences";
 import { installLsp, lspServerStatus, piStatus } from "./settings";
 import type { WorkspaceService } from "./workspace";
 
@@ -26,6 +31,24 @@ function broadcast(channel: string, ...args: unknown[]): void {
   }
 }
 
+function embeddingView(
+  preferences: PreferencesStore,
+  indexing: IndexRuntime,
+): EmbeddingConfigView {
+  const cfg = preferences.embeddingSettings;
+  const stats = indexing.index?.stats();
+  return {
+    enabled: cfg.enabled,
+    endpoint: cfg.endpoint,
+    model: cfg.model,
+    batchSize: cfg.batchSize,
+    apiKeySet: preferences.hasEmbeddingApiKey,
+    indexedChunks: stats?.vectors ?? 0,
+    totalChunks: stats?.chunks ?? 0,
+    building: indexing.isBuildingVectors,
+  };
+}
+
 export function registerIpc(
   workspace: WorkspaceService,
   chat: ChatService,
@@ -33,6 +56,7 @@ export function registerIpc(
   indexing: IndexRuntime,
   notes: NotesStore,
   contextBuilder: ContextBuilder,
+  preferences: PreferencesStore,
   onOpened: (rootPath: string) => void,
 ): void {
   ipcMain.handle(IPC.workspaceOpen, async (_e, dir?: string) => {
@@ -110,8 +134,11 @@ export function registerIpc(
 
   ipcMain.handle(IPC.indexStatus, async () => {
     const index = indexing.index;
-    if (!index) return { files: 0, symbols: 0, chunks: 0, building: indexing.isBuilding };
-    return { ...index.stats(), building: indexing.isBuilding };
+    const buildingVectors = indexing.isBuildingVectors;
+    if (!index) {
+      return { files: 0, symbols: 0, chunks: 0, vectors: 0, building: indexing.isBuilding, buildingVectors };
+    }
+    return { ...index.stats(), building: indexing.isBuilding, buildingVectors };
   });
 
   ipcMain.handle(IPC.settingsLspStatus, async () => lspServerStatus(lsp.status().map((s) => s.languageId)));
@@ -121,6 +148,30 @@ export function registerIpc(
   ipcMain.handle(IPC.settingsSetContextProvider, async (_e, id: string, enabled: boolean) =>
     contextBuilder.setProviderEnabled(id, enabled),
   );
+
+  // ---------------------------------------------------------------- Embedding
+  ipcMain.handle(IPC.settingsEmbeddingConfig, async () => embeddingView(preferences, indexing));
+  ipcMain.handle(IPC.settingsSaveEmbeddingConfig, async (_e, patch: EmbeddingConfigPatch) => {
+    preferences.setEmbeddingConfig(patch);
+    if (!preferences.embeddingOptions.enabled || !createEmbedder(preferences.embeddingOptions)) {
+      indexing.clearVectors();
+    } else {
+      void indexing.rebuildVectors((p) => broadcast(IPC.indexProgress, p));
+    }
+    return embeddingView(preferences, indexing);
+  });
+  ipcMain.handle(IPC.settingsTestEmbedding, async (_e, input?: EmbeddingTestInput) => {
+    const base = preferences.embeddingOptions;
+    return testEmbedding({
+      ...base,
+      ...(input ? { endpoint: input.endpoint, model: input.model } : {}),
+      ...(input?.apiKey ? { apiKey: input.apiKey } : {}),
+    });
+  });
+  ipcMain.handle(IPC.settingsRebuildEmbeddings, async () => {
+    await indexing.rebuildVectors((p) => broadcast(IPC.indexProgress, p));
+  });
+
   ipcMain.handle(IPC.settingsRebuildIndex, async () => {
     await indexing.rebuild((p) => {
       for (const win of BrowserWindow.getAllWindows()) {

@@ -1,11 +1,12 @@
 /**
  * Electron 主进程入口 —— 窗口与服务装配（设计文档 4.1 进程模型）。
  */
-import { app, BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, safeStorage, shell } from "electron";
 import path from "node:path";
 import { ChatService } from "./chat";
 import { ChatStore } from "./chat-store";
 import { ContextBuilder } from "./context-builder";
+import { createEmbedder } from "./embedding";
 import { IndexRuntime } from "./indexing";
 import { registerIpc } from "./ipc";
 import { LspManager } from "./lsp/manager";
@@ -14,7 +15,32 @@ import { PiBridge } from "./pi-bridge";
 import { PreferencesStore } from "./preferences";
 import { writePromptSpec } from "./prompt-spec";
 import { WorkspaceService } from "./workspace";
+import type { SecretCodec } from "./preferences";
 import { IPC } from "@guanzhao/protocol";
+
+/**
+ * API Key 落盘加密：Electron 支持时用 safeStorage（系统钥匙串），
+ * 否则退化为 base64 并显式标记（仍优于明文，但不作为强安全保障）。
+ */
+function secretCodec(): SecretCodec {
+  return {
+    encrypt(plain: string): string {
+      if (safeStorage.isEncryptionAvailable()) {
+        return `enc:${safeStorage.encryptString(plain).toString("base64")}`;
+      }
+      return `plain:${Buffer.from(plain, "utf8").toString("base64")}`;
+    },
+    decrypt(encoded: string): string {
+      if (encoded.startsWith("enc:")) {
+        return safeStorage.decryptString(Buffer.from(encoded.slice(4), "base64"));
+      }
+      if (encoded.startsWith("plain:")) {
+        return Buffer.from(encoded.slice(6), "base64").toString("utf8");
+      }
+      return encoded; // 兼容历史明文
+    },
+  };
+}
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -43,9 +69,9 @@ app.whenReady().then(() => {
   const userData = app.getPath("userData");
   const workspace = new WorkspaceService();
   const notes = new NotesStore();
-  const preferences = new PreferencesStore(userData);
+  const preferences = new PreferencesStore(userData, secretCodec());
   const contextBuilder = new ContextBuilder(workspace, notes, preferences);
-  const indexing = new IndexRuntime();
+  const indexing = new IndexRuntime(() => createEmbedder(preferences.embeddingOptions));
   const piBridge = new PiBridge({
     sessionDir: path.join(userData, "pi-sessions"),
     promptSpecPath: writePromptSpec(userData),
@@ -73,7 +99,7 @@ app.whenReady().then(() => {
         });
       });
   };
-  registerIpc(workspace, chat, lsp, indexing, notes, contextBuilder, onOpened);
+  registerIpc(workspace, chat, lsp, indexing, notes, contextBuilder, preferences, onOpened);
 
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL);

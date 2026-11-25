@@ -224,9 +224,9 @@ const retrievalProvider: ContextProvider = {
     if (!ctx.index) return [];
     const project = ctx.scope.type === "project";
     const targetPath = isScoped(ctx.scope) ? ctx.scope.path : null;
-    const hits = ctx.index
-      .search(ctx.question, project ? 5 : 3)
-      .filter((h) => project || h.path !== targetPath);
+    const hits = (await ctx.index.searchAsync(ctx.question, project ? 5 : 3)).filter(
+      (h) => project || h.path !== targetPath,
+    );
     if (hits.length === 0) return [];
     return [
       {

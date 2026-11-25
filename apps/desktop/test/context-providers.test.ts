@@ -26,22 +26,22 @@ function fakeWorkspace(text = SRC): WorkspaceService {
 }
 
 function fakeIndex(): IndexService {
-  return {
-    search() {
-      return [
-        {
-          chunkId: 1,
-          path: "src/other.ts",
-          name: "helper",
-          signature: "function helper()",
-          startLine: 0,
-          endLine: 2,
-          snippet: "export function helper() {}",
-          score: 1,
-          source: "fts",
-        },
-      ];
+  const hits = [
+    {
+      chunkId: 1,
+      path: "src/other.ts",
+      name: "helper",
+      signature: "function helper()",
+      startLine: 0,
+      endLine: 2,
+      snippet: "export function helper() {}",
+      score: 1,
+      source: "fts" as const,
     },
+  ];
+  return {
+    search: () => hits,
+    searchAsync: async () => hits,
   } as unknown as IndexService;
 }
 

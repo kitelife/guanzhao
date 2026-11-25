@@ -92,6 +92,41 @@ export interface ContextProviderInfo {
   enabled: boolean;
 }
 
+/** M4：向量检索（OpenAI 兼容 /embeddings 端点） */
+export interface EmbeddingConfigView {
+  enabled: boolean;
+  endpoint: string;
+  model: string;
+  batchSize: number;
+  /** 是否已保存 API Key（不回传明文） */
+  apiKeySet: boolean;
+  indexedChunks: number;
+  totalChunks: number;
+  building: boolean;
+}
+
+export interface EmbeddingConfigPatch {
+  enabled?: boolean;
+  endpoint?: string;
+  model?: string;
+  batchSize?: number;
+  /** 空字符串 = 清除；省略 = 保持不变 */
+  apiKey?: string | null;
+}
+
+export interface EmbeddingTestInput {
+  endpoint: string;
+  model: string;
+  /** 留空时用已保存的 Key */
+  apiKey?: string | null;
+}
+
+export interface EmbeddingTestResult {
+  ok: boolean;
+  dimensions?: number;
+  message: string;
+}
+
 export interface SettingsApi {
   lspStatus(): Promise<LspServerStatus[]>;
   installLsp(command: string): Promise<{ ok: boolean; output: string }>;
@@ -99,6 +134,10 @@ export interface SettingsApi {
   rebuildIndex(): Promise<void>;
   contextProviders(): Promise<ContextProviderInfo[]>;
   setContextProvider(id: string, enabled: boolean): Promise<ContextProviderInfo[]>;
+  embeddingConfig(): Promise<EmbeddingConfigView>;
+  saveEmbeddingConfig(patch: EmbeddingConfigPatch): Promise<EmbeddingConfigView>;
+  testEmbedding(input?: EmbeddingTestInput): Promise<EmbeddingTestResult>;
+  rebuildEmbeddings(): Promise<void>;
 }
 
 // ---------------------------------------------------------------- 笔记 / 标注（M4）
@@ -164,7 +203,10 @@ export interface IndexStats {
   files: number;
   symbols: number;
   chunks: number;
+  /** 已写入向量的 chunk 数 */
+  vectors?: number;
   building: boolean;
+  buildingVectors?: boolean;
 }
 
 export interface IndexProgressEvent {
@@ -172,6 +214,8 @@ export interface IndexProgressEvent {
   total: number;
   current: string;
   skipped: number;
+  phase?: "lexical" | "vector";
+  error?: string;
 }
 
 export interface IndexApi {
@@ -364,6 +408,10 @@ export const IPC = {
   settingsRebuildIndex: "settings:rebuildIndex",
   settingsContextProviders: "settings:contextProviders",
   settingsSetContextProvider: "settings:setContextProvider",
+  settingsEmbeddingConfig: "settings:embeddingConfig",
+  settingsSaveEmbeddingConfig: "settings:saveEmbeddingConfig",
+  settingsTestEmbedding: "settings:testEmbedding",
+  settingsRebuildEmbeddings: "settings:rebuildEmbeddings",
   notesList: "notes:list",
   notesGet: "notes:get",
   notesCreate: "notes:create",

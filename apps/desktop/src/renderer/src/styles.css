@@ -516,6 +516,28 @@ button.ghost:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.settings-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.settings-input.narrow {
+  flex: 0 0 80px;
+}
+.settings-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.settings-actions {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
 .settings-output {
   margin-top: 10px;
   background: var(--bg);

@@ -62,6 +62,10 @@ const api: GuanzhaoAPI = {
     contextProviders: () => ipcRenderer.invoke(IPC.settingsContextProviders),
     setContextProvider: (id: string, enabled: boolean) =>
       ipcRenderer.invoke(IPC.settingsSetContextProvider, id, enabled),
+    embeddingConfig: () => ipcRenderer.invoke(IPC.settingsEmbeddingConfig),
+    saveEmbeddingConfig: (patch) => ipcRenderer.invoke(IPC.settingsSaveEmbeddingConfig, patch),
+    testEmbedding: (input) => ipcRenderer.invoke(IPC.settingsTestEmbedding, input),
+    rebuildEmbeddings: () => ipcRenderer.invoke(IPC.settingsRebuildEmbeddings),
   },
   notes: {
     list: (path?: string) => ipcRenderer.invoke(IPC.notesList, path),

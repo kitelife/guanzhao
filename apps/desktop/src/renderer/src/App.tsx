@@ -29,6 +29,26 @@ export default function App() {
     return () => unsubs.forEach((u) => u());
   }, [handleStreamEvent, handleIndexProgress, handleDiagnosticsEvent, refreshNotes]);
 
+  const vectorPhase = indexProgress?.phase === "vector";
+  const vectorBusy =
+    vectorPhase && (indexProgress?.total ?? 0) > 0 && (indexProgress?.done ?? 0) < (indexProgress?.total ?? 0);
+  const indexLabel = vectorPhase
+    ? vectorBusy
+      ? `向量索引 ${indexProgress?.done ?? 0}/${indexProgress?.total ?? 0}`
+      : indexProgress?.error
+        ? "向量索引失败"
+        : "向量索引就绪"
+    : indexProgress && !indexDone
+      ? `索引中 ${indexProgress.done}/${indexProgress.total}`
+      : indexDone
+        ? "索引就绪"
+        : "未索引";
+  const indexTitle = vectorPhase
+    ? indexProgress?.error ?? `向量索引：${indexProgress?.current || "完成"}`
+    : indexProgress && !indexDone
+      ? `正在索引 ${indexProgress.current}`
+      : "索引就绪（项目级提问/检索可用）";
+
   return (
     <div className="app">
       <header className="topbar">
@@ -36,19 +56,8 @@ export default function App() {
         <span className="subtitle">代码辅助阅读</span>
         <span className="spacer" />
         {rootPath && (
-          <span
-            className="index-status"
-            title={
-              indexProgress && !indexDone
-                ? `正在索引 ${indexProgress.current}`
-                : "索引就绪（项目级提问/检索可用）"
-            }
-          >
-            {indexProgress && !indexDone
-              ? `索引中 ${indexProgress.done}/${indexProgress.total}`
-              : indexDone
-                ? "索引就绪"
-                : "未索引"}
+          <span className="index-status" title={indexTitle}>
+            {indexLabel}
           </span>
         )}
         {rootPath ? (
