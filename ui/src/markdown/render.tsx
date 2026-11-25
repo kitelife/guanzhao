@@ -16,8 +16,23 @@ import { protectMath, remarkMath } from "./math-plugin";
 import { remarkSvg } from "./svg-plugin";
 import { useApp } from "../stores/app";
 
-const REF_PATTERN = /\[([\w./\\-]+:\d+-\d+)\]/g;
-const INLINE_CODE = /(`[^`]*`)/g;
+const REF_SPEC = "[\\w./\\\\-]+:\\d+-\\d+";
+const REF_SPEC_RE = new RegExp(`^${REF_SPEC}$`);
+/**
+ * One pass over each line, matching in priority order:
+ * 1. inline code — leave untouched;
+ * 2. Markdown links — a link whose label/href is a code reference becomes a `ref:` link;
+ * 3. bare `[path:1-2]` references.
+ *
+ * The model often writes `[src/x.hpp:1-2](src/x.hpp:1-2)`. Linkifying the label separately
+ * would append the href a second time as literal text, which is the duplication users see.
+ */
+const TOKEN_PATTERN = new RegExp(
+  "(`[^`]*`)" +
+    `|\\[([^\\]]*)\\]\\(([^()\\s]*)\\)` +
+    `|\\[(${REF_SPEC})\\]`,
+  "g",
+);
 const SAFE_URL = /^(ref:|https?:|mailto:|#)/i;
 
 function linkifyRefs(markdown: string): string {
@@ -30,11 +45,15 @@ function linkifyRefs(markdown: string): string {
         return line;
       }
       if (inFence) return line;
-      // Leave inline code segments untouched
-      return line
-        .split(INLINE_CODE)
-        .map((part, i) => (i % 2 === 1 ? part : part.replace(REF_PATTERN, "[$1](ref:$1)")))
-        .join("");
+      return line.replace(TOKEN_PATTERN, (match, code, label, href, bare) => {
+        if (code) return code;
+        if (href !== undefined) {
+          const spec = href.startsWith("ref:") ? href.slice(4) : href;
+          if (!REF_SPEC_RE.test(spec)) return match;
+          return `[${(label ?? "").trim() || spec}](ref:${spec})`;
+        }
+        return `[${bare}](ref:${bare})`;
+      });
     })
     .join("\n");
 }

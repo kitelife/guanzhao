@@ -1,10 +1,10 @@
 package prefs
 
 import (
+	"dev.guanzhao.app/desktop/internal/model"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/model"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +19,8 @@ type prefsFile struct {
 	Provider                 model.ProviderPrefs  `json:"provider"`
 	// Theme is "light" (default) or "dark".
 	Theme string `json:"theme"`
-	// Font is the UI font (primary Latin font + Chinese fallback font; empty = system default).
+	// Font holds the per-region font configs (side panel / editor / chat & notes);
+	// empty = system default.
 	Font model.FontConfig `json:"font"`
 	// MaxToolRounds is the maximum number of consecutive read-only tool calls the model may make.
 	MaxToolRounds int `json:"maxToolRounds"`
@@ -70,7 +71,7 @@ const (
 	ModeManagedLocal    = "managed-local"
 	ThemeLight          = "light"
 	ThemeDark           = "dark"
-	// Allowed range for the unified content font size; 0 keeps each area's default size.
+	// Allowed range for each region's font size; 0 keeps the region's default size.
 	minContentFontSize = 10
 	maxContentFontSize = 28
 	// Configurable range for tool call rounds.
@@ -137,7 +138,7 @@ func (p *Preferences) load() {
 	if parsed.Theme != ThemeDark {
 		parsed.Theme = ThemeLight
 	}
-	parsed.Font.Size = clampContentFontSize(parsed.Font.Size)
+	parsed.Font = normalizeFontConfig(parsed.Font)
 	if parsed.MaxToolRounds <= 0 {
 		parsed.MaxToolRounds = defaultToolRounds
 	} else if parsed.MaxToolRounds < minToolRounds {
@@ -292,30 +293,50 @@ func (p *Preferences) SetTheme(theme string) error {
 	return nil
 }
 
-// Fonts returns the UI font config; an empty string means use the system default font.
+// Fonts returns the per-region font config; an empty string/0 means use the region default.
 func (p *Preferences) Fonts() model.FontConfig {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.data.Font
 }
 
-// SetFonts applies a font config patch; an empty string restores the system default for that field.
+// SetFonts applies a per-region font patch; an empty string/0 restores the region default.
 func (p *Preferences) SetFonts(patch model.FontConfigPatch) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	next := p.data.Font
-	if patch.English != nil {
-		next.English = clampFontName(*patch.English)
+	if patch.Sidebar != nil {
+		next.Sidebar = applyFontGroupPatch(next.Sidebar, *patch.Sidebar)
 	}
-	if patch.Chinese != nil {
-		next.Chinese = clampFontName(*patch.Chinese)
+	if patch.Editor != nil {
+		next.Editor = applyFontGroupPatch(next.Editor, *patch.Editor)
 	}
-	if patch.Size != nil {
-		next.Size = clampContentFontSize(*patch.Size)
+	if patch.Chat != nil {
+		next.Chat = applyFontGroupPatch(next.Chat, *patch.Chat)
 	}
 	p.data.Font = next
 	p.saveLocked()
 	return nil
+}
+
+func applyFontGroupPatch(group model.FontGroup, patch model.FontGroupPatch) model.FontGroup {
+	if patch.English != nil {
+		group.English = clampFontName(*patch.English)
+	}
+	if patch.Chinese != nil {
+		group.Chinese = clampFontName(*patch.Chinese)
+	}
+	if patch.Size != nil {
+		group.Size = clampContentFontSize(*patch.Size)
+	}
+	return group
+}
+
+func normalizeFontConfig(cfg model.FontConfig) model.FontConfig {
+	cfg.Sidebar.Size = clampContentFontSize(cfg.Sidebar.Size)
+	cfg.Editor.Size = clampContentFontSize(cfg.Editor.Size)
+	cfg.Chat.Size = clampContentFontSize(cfg.Chat.Size)
+	return cfg
 }
 
 // clampContentFontSize clamps the font size to a readable range; 0 keeps the default size.

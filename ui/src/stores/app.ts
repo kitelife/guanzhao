@@ -14,6 +14,7 @@ import type {
   LocationRef,
   NoteAnchor,
   Range,
+  ReadingProjectState,
   SymbolNode,
   TextDocument,
 } from "@guanzhao/protocol";
@@ -40,9 +41,26 @@ export interface ChatMessage {
   durationMs?: number;
   /** Time of the last stream event: tells "still generating" apart from "stuck" */
   lastEventAt?: number;
+  /**
+   * Kind of the last stream event applied to this message. The model emits text in several
+   * separate blocks (thinking, tool round trips in between); knowing where a block starts is
+   * what lets us keep them from being glued into one paragraph.
+   */
+  lastEventKind?: string;
   /** Original question and code anchor for this Q&A (used by "save as note") */
   question?: string;
   anchor?: NoteAnchor;
+}
+
+/**
+ * Separator to put in front of a new text block. Continuation deltas of the same block are
+ * appended verbatim; the first delta after thinking / a tool call starts a new Markdown block
+ * and needs a blank line so that headings, lists, tables and fences are parsed as blocks.
+ */
+function blockSeparator(previousKind: string | undefined, existing: string, delta: string): string {
+  if (previousKind === "text_delta" || !existing.trim() || /^\n/.test(delta)) return "";
+  if (/\n\n$/.test(existing)) return "";
+  return existing.endsWith("\n") ? "\n" : "\n\n";
 }
 
 export interface NoteDraft {
@@ -57,12 +75,27 @@ export interface NoteDraft {
   answer?: string;
 }
 
+
+/**
+ * Editor tab bookkeeping. Tabs are ordered by the order the user opened them, not by the
+ * order asynchronous file reads happen to finish. `latestOpenRequest` keeps a slow read
+ * from stealing focus after the user clicked another file/tab.
+ */
+let nextOpenOrder = 0;
+let latestOpenRequest = 0;
+let workspaceEpoch = 0;
+const openOrderByPath = new Map<string, number>();
+
 interface AppState {
   rootPath: string | null;
   rootName: string | null;
   /** relPath -> child nodes */
   treeCache: Record<string, FileNode[]>;
   expanded: Record<string, boolean>;
+  /** Open documents in tab order (the order the user first opened them). */
+  openDocs: TextDocument[];
+  /** Per-file Monaco scroll offsets, persisted with the project reading state. */
+  scrollTops: Record<string, number>;
   currentDoc: TextDocument | null;
   currentSymbols: SymbolNode[];
   selection: Range | null;
@@ -90,15 +123,24 @@ interface AppState {
   monacoStatus: string;
 
   openWorkspace: () => Promise<void>;
+  /** Open a directory directly (startup restore) and load its saved tabs/scroll. */
+  openWorkspaceAt: (dir: string) => Promise<boolean>;
+  /** Reopen the last project on launch and restore its reading state. */
+  restoreReading: () => Promise<void>;
+  /** Flush the debounced reading-state save (app hide/quit). */
+  flushReading: () => Promise<void>;
   loadTree: (relPath: string) => Promise<void>;
   toggleDir: (relPath: string) => Promise<void>;
   openFile: (relPath: string) => Promise<void>;
+  /** Close an editor tab; the neighboring tab becomes active when the active one closes. */
+  closeDoc: (relPath: string) => Promise<void>;
   openFileAt: (relPath: string, startLine: number, endLine: number) => Promise<void>;
   /** If the target file is already open, only reveal (avoids re-reading it and losing scroll) */
   revealAt: (relPath: string, startLine: number, endLine: number) => void;
   refreshSymbols: () => Promise<void>;
   setSelection: (range: Range | null) => void;
   setCursorLine: (line: number) => void;
+  setDocScrollTop: (relPath: string, top: number) => void;
   setPendingScope: (s: AppState["pendingScope"]) => void;
   ask: (question: string) => Promise<void>;
   abort: () => Promise<void>;
@@ -124,6 +166,47 @@ interface AppState {
   saveFonts: (fonts: FontSettings) => Promise<void>;
   syncFonts: () => Promise<void>;
   setMonacoStatus: (status: string) => void;
+}
+
+let readingSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function readingSnapshot(state: AppState): {
+  openFiles: string[];
+  activeFile: string;
+  scrollTop: Record<string, number>;
+} {
+  const openFiles = state.openDocs.map((doc) => doc.path);
+  const scrollTop: Record<string, number> = {};
+  for (const path of openFiles) {
+    const top = state.scrollTops[path];
+    if (Number.isFinite(top) && top > 0) scrollTop[path] = Math.round(top);
+  }
+  return { openFiles, activeFile: state.currentDoc?.path ?? "", scrollTop };
+}
+
+let readingSaveChain: Promise<void> = Promise.resolve();
+
+function persistReadingState(get: () => AppState): Promise<void> {
+  const state = get();
+  const rootPath = state.rootPath;
+  if (!rootPath) return Promise.resolve();
+  const snapshot = readingSnapshot(state);
+  // Serialize writes so a slower earlier snapshot can never overwrite a newer one.
+  readingSaveChain = readingSaveChain
+    .catch(() => {})
+    .then(() => window.guanzhao.reading.save(rootPath, snapshot))
+    .catch(() => {
+      /* Reading state is a convenience; never surface persistence failures */
+    });
+  return readingSaveChain;
+}
+
+function scheduleReadingSave(get: () => AppState): void {
+  if (readingSaveTimer) clearTimeout(readingSaveTimer);
+  readingSaveTimer = setTimeout(() => {
+    readingSaveTimer = null;
+    void persistReadingState(get);
+  }, 250);
 }
 
 function findEnclosing(symbols: SymbolNode[], range: Range): SymbolNode | null {
@@ -189,6 +272,8 @@ export const useApp = create<AppState>((set, get) => ({
   rootName: null,
   treeCache: {},
   expanded: {},
+  openDocs: [],
+  scrollTops: {},
   currentDoc: null,
   currentSymbols: [],
   selection: null,
@@ -211,8 +296,17 @@ export const useApp = create<AppState>((set, get) => ({
   monacoStatus: "",
 
   openWorkspace: async () => {
+    await get().openWorkspaceAt("");
+  },
+
+  openWorkspaceAt: async (dir) => {
     try {
-      const { rootPath, name } = await window.guanzhao.workspace.open();
+      await get().flushReading();
+      const { rootPath, name } = await window.guanzhao.workspace.open(dir);
+      workspaceEpoch += 1;
+      nextOpenOrder = 0;
+      latestOpenRequest = 0;
+      openOrderByPath.clear();
       set({
         rootPath,
         rootName: name,
@@ -220,6 +314,8 @@ export const useApp = create<AppState>((set, get) => ({
         expanded: { "": true },
         indexProgress: null,
         indexDone: false,
+        openDocs: [],
+        scrollTops: {},
         currentDoc: null,
         currentSymbols: [],
         messages: [],
@@ -227,12 +323,65 @@ export const useApp = create<AppState>((set, get) => ({
         notes: [],
         noteDraft: null,
       });
+
+      let saved: ReadingProjectState = { openFiles: [], activeFile: "", scrollTop: {} };
+      try {
+        saved = await window.guanzhao.reading.state(rootPath);
+      } catch {
+        /* A missing/corrupt state file just means a fresh reading session */
+      }
       await Promise.all([get().loadTree(""), get().refreshNotes()]);
+      const docs = (
+        await Promise.all(
+          (saved.openFiles ?? []).map(async (path) => {
+            try {
+              return await window.guanzhao.workspace.readFile(path);
+            } catch {
+              return null;
+            }
+          }),
+        )
+      ).filter((doc): doc is TextDocument => doc !== null);
+      const active =
+        docs.find((doc) => doc.path === saved.activeFile) ?? docs[docs.length - 1] ?? null;
+      docs.forEach((doc, index) => openOrderByPath.set(doc.path, index + 1));
+      nextOpenOrder = docs.length;
+      set({
+        openDocs: docs,
+        scrollTops: saved.scrollTop ?? {},
+        currentDoc: active,
+        currentSymbols: [],
+        selection: null,
+        cursorLine: 0,
+        revealRequest: null,
+      });
+      void persistReadingState(get);
+      if (active) await get().refreshSymbols();
+      return true;
     } catch (err) {
       if ((err as Error).message !== "cancelled") {
         set({ lastError: (err as Error).message });
       }
+      return false;
     }
+  },
+
+  restoreReading: async () => {
+    try {
+      const last = await window.guanzhao.reading.lastProject();
+      if (!last) return;
+      await get().openWorkspaceAt(last);
+    } catch (err) {
+      set({ lastError: `恢复上次项目失败：${(err as Error).message}` });
+    }
+  },
+
+  flushReading: async () => {
+    if (readingSaveTimer) {
+      clearTimeout(readingSaveTimer);
+      readingSaveTimer = null;
+    }
+    await persistReadingState(get);
   },
 
   loadTree: async (relPath: string) => {
@@ -248,15 +397,78 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   openFile: async (relPath: string) => {
+    latestOpenRequest += 1;
+    const existing = get().openDocs.find((doc) => doc.path === relPath);
+    if (existing) {
+      if (get().currentDoc?.path === relPath) return;
+      set({
+        currentDoc: existing,
+        selection: null,
+        cursorLine: 0,
+        revealRequest: null,
+        lastError: null,
+      });
+      void persistReadingState(get);
+      await get().refreshSymbols();
+      return;
+    }
+    const request = latestOpenRequest;
+    const epoch = workspaceEpoch;
+    if (!openOrderByPath.has(relPath)) {
+      openOrderByPath.set(relPath, ++nextOpenOrder);
+    }
     try {
       const doc = await window.guanzhao.workspace.readFile(relPath);
-      set({ currentDoc: doc, selection: null, cursorLine: 0, lastError: null });
-      await get().refreshSymbols();
+      // A workspace switch while the read was in flight: drop the stale result.
+      if (epoch !== workspaceEpoch) return;
+      const shouldActivate = request === latestOpenRequest;
+      set((s) => {
+        const openDocs = s.openDocs.some((d) => d.path === relPath)
+          ? s.openDocs
+          : [...s.openDocs, doc].sort(
+              (a, b) =>
+                (openOrderByPath.get(a.path) ?? 0) - (openOrderByPath.get(b.path) ?? 0),
+            );
+        if (!shouldActivate) return { openDocs };
+        return {
+          openDocs,
+          currentDoc: doc,
+          selection: null,
+          cursorLine: 0,
+          revealRequest: null,
+          lastError: null,
+        };
+      });
+      void persistReadingState(get);
+      if (shouldActivate) await get().refreshSymbols();
     } catch (err) {
       // The reference may be a model hallucination or a deleted file: surface a visible
       // error instead of an unhandled rejection
       set({ lastError: `无法打开 ${relPath}：${(err as Error).message}` });
     }
+  },
+
+  closeDoc: async (relPath: string) => {
+    const { openDocs, currentDoc } = get();
+    const index = openDocs.findIndex((doc) => doc.path === relPath);
+    if (index < 0) return;
+    openOrderByPath.delete(relPath);
+    const nextDocs = openDocs.filter((doc) => doc.path !== relPath);
+    if (currentDoc?.path !== relPath) {
+      set({ openDocs: nextDocs });
+      return;
+    }
+    const nextActive = nextDocs[index] ?? nextDocs[index - 1] ?? null;
+    set({
+      openDocs: nextDocs,
+      currentDoc: nextActive,
+      currentSymbols: [],
+      selection: null,
+      cursorLine: 0,
+      revealRequest: null,
+    });
+    void persistReadingState(get);
+    if (nextActive) await get().refreshSymbols();
   },
 
   openFileAt: async (relPath: string, startLine: number, endLine: number) => {
@@ -278,14 +490,26 @@ export const useApp = create<AppState>((set, get) => ({
     if (!doc) return;
     try {
       const symbols = await window.guanzhao.outline.getSymbols(doc.path);
+      // Ignore a slow response after the user switched tabs or closed the file.
+      if (get().currentDoc?.path !== doc.path) return;
       set({ currentSymbols: symbols });
     } catch {
-      set({ currentSymbols: [] });
+      if (get().currentDoc?.path === doc.path) set({ currentSymbols: [] });
     }
   },
 
   setSelection: (range) => set({ selection: range }),
   setCursorLine: (line) => set({ cursorLine: line }),
+  setDocScrollTop: (relPath, top) => {
+    if (get().scrollTops[relPath] === top) return;
+    set((state) => {
+      const scrollTops = { ...state.scrollTops };
+      if (top > 0) scrollTops[relPath] = Math.round(top);
+      else delete scrollTops[relPath];
+      return { scrollTops };
+    });
+    scheduleReadingSave(get);
+  },
   setPendingScope: (s) => set({ pendingScope: s }),
 
   ask: async (question: string) => {
@@ -410,9 +634,13 @@ export const useApp = create<AppState>((set, get) => ({
     const clone = [...messages];
     const updated: ChatMessage = { ...last };
     const now = Date.now();
+    const previousKind = updated.lastEventKind;
     switch (e.kind) {
       case "text_delta":
-        updated.content += e.delta;
+        // Text arrives block by block (with thinking/tool calls in between); a new block must
+        // start on its own line, otherwise a leading `#`/list/table is glued to the previous
+        // paragraph and never renders as a block-level element.
+        updated.content += blockSeparator(previousKind, updated.content, e.delta) + e.delta;
         updated.lastEventAt = now;
         break;
       case "thinking_delta":
@@ -455,6 +683,7 @@ export const useApp = create<AppState>((set, get) => ({
         updated.lastEventAt = now;
         break;
     }
+    updated.lastEventKind = e.kind;
     clone[clone.length - 1] = updated;
     set({ messages: clone });
   },
@@ -622,9 +851,9 @@ export const useApp = create<AppState>((set, get) => ({
   saveFonts: async (fonts) => {
     const saved = normalizeFonts(
       await window.guanzhao.settings.saveFonts({
-        english: fonts.english,
-        chinese: fonts.chinese,
-        size: fonts.size,
+        sidebar: fonts.sidebar,
+        editor: fonts.editor,
+        chat: fonts.chat,
       }),
     );
     applyFonts(saved);

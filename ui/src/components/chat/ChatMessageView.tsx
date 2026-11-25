@@ -131,6 +131,12 @@ export function ChatMessageView({
 }) {
   const now = useNow(streaming);
   const [copied, setCopied] = useState(false);
+  /**
+   * Thinking streams expanded so the user sees progress, then folds away by itself as soon as
+   * the answer starts. Remounting the <details> on that phase change resets it to collapsed
+   * without taking over the native toggle, so expanding it manually still works afterwards.
+   */
+  const thinkingLive = streaming && message.content.trim().length === 0;
 
   const copy = async () => {
     try {
@@ -193,7 +199,11 @@ export function ChatMessageView({
               <ToolTimeline runs={message.toolRuns} now={now} />
             )}
             {message.thinking && (
-              <details className="msg-thinking">
+              <details
+                key={thinkingLive ? "live" : "collapsed"}
+                className="msg-thinking"
+                open={thinkingLive}
+              >
                 <summary>
                   思考过程
                   {streaming ? " · 实时" : ""}

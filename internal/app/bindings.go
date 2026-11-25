@@ -17,6 +17,16 @@ func (a workspaceAPI) ReadFile(relPath string) (TextDocument, error) {
 	return a.app.workspace.ReadFile(relPath)
 }
 
+type readingAPI struct{ app *App }
+
+func (a readingAPI) LastProject() string { return a.app.reading.LastProject() }
+func (a readingAPI) State(rootPath string) ReadingProjectState {
+	return a.app.reading.Project(rootPath)
+}
+func (a readingAPI) Save(rootPath string, state ReadingProjectState) error {
+	return a.app.reading.Save(rootPath, state)
+}
+
 type notesAPI struct{ app *App }
 
 func (a notesAPI) List(relPath string) ([]CodeNote, error) { return a.app.notes.List(relPath) }
@@ -84,6 +94,7 @@ func (a settingsAPI) SetMaxToolRounds(rounds int) (int, error) {
 	return a.app.settings.SetMaxToolRounds(rounds)
 }
 func (a settingsAPI) LspStatus() []LspServerStatus { return a.app.settings.LspStatus() }
+func (a settingsAPI) PathEnv() string              { return a.app.settings.PathEnv() }
 func (a settingsAPI) InstallLsp(ctx context.Context, command string) InstallResult {
 	return a.app.settings.InstallLsp(ctx, command)
 }
@@ -125,6 +136,7 @@ type Bindable struct {
 func (a *App) Bindables() []Bindable {
 	return []Bindable{
 		{"Workspace", workspaceAPI{a}},
+		{"Reading", readingAPI{a}},
 		{"Notes", notesAPI{a}},
 		{"Chat", chatAPI{a}},
 		{"Lsp", lspAPI{a}},

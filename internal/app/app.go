@@ -7,6 +7,7 @@ import (
 	"dev.guanzhao.app/desktop/internal/lsp"
 	"dev.guanzhao.app/desktop/internal/notes"
 	"dev.guanzhao.app/desktop/internal/prefs"
+	"dev.guanzhao.app/desktop/internal/reading"
 	"dev.guanzhao.app/desktop/internal/workspace"
 	_ "embed"
 	"log"
@@ -35,6 +36,7 @@ type App struct {
 	userData   string
 	workspace  *Workspace
 	notes      *Notes
+	reading    *reading.Store
 	prefs      *Preferences
 	index      *Index
 	embedLocal *embedlocal.Manager
@@ -58,6 +60,7 @@ func New() *App {
 	a := &App{userData: userData}
 	a.workspace = workspace.New()
 	a.notes = notes.New(func() { _ = notesChangedEvent.Broadcast(true) })
+	a.reading = reading.New(userData)
 	a.prefs = prefs.New(userData)
 	a.index = index.New(a.workspace)
 	a.lsp = lsp.New()

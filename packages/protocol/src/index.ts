@@ -108,21 +108,31 @@ export interface TestResult {
   message: string;
 }
 
-/** UI fonts: English primary + Chinese fallback + content size (empty/0 = system default) */
-export interface FontConfig {
+/** One reading region's fonts: English primary + Chinese fallback + size (empty/0 = default) */
+export interface FontGroupConfig {
   english: string;
   chinese: string;
-  /**
-   * Unified font size (px) for code display, file tree, outline, problems, and
-   * references; 0 = per-section default.
-   */
+  /** Region font size in px; 0 = the region's default. */
   size: number;
 }
 
-export interface FontConfigPatch {
+/** Independently configurable regions: side panel, editor, chat/notes column. */
+export interface FontConfig {
+  sidebar: FontGroupConfig;
+  editor: FontGroupConfig;
+  chat: FontGroupConfig;
+}
+
+export interface FontGroupPatch {
   english?: string;
   chinese?: string;
   size?: number;
+}
+
+export interface FontConfigPatch {
+  sidebar?: FontGroupPatch;
+  editor?: FontGroupPatch;
+  chat?: FontGroupPatch;
 }
 
 /** M4: pluggable context providers (built-in registry, can be toggled in settings) */
@@ -190,13 +200,15 @@ export interface SettingsApi {
   /** UI theme: "light" | "dark" */
   theme(): Promise<string>;
   setTheme(theme: string): Promise<string>;
-  /** UI fonts: empty string means system default */
+  /** Per-region fonts: empty string/0 means region default */
   fonts(): Promise<FontConfig>;
   saveFonts(patch: FontConfigPatch): Promise<FontConfig>;
   /** Max tool-call rounds (1–50) */
   maxToolRounds(): Promise<number>;
   saveMaxToolRounds(rounds: number): Promise<number>;
   lspStatus(): Promise<LspServerStatus[]>;
+  /** Process PATH used to look up language servers (after login-shell merge). */
+  pathEnv(): Promise<string>;
   installLsp(command: string): Promise<{ ok: boolean; output: string }>;
   providerConfig(): Promise<ProviderConfig>;
   saveProviderConfig(patch: ProviderConfigPatch): Promise<ProviderConfig>;
@@ -445,6 +457,21 @@ export interface WorkspaceApi {
   readFile(relPath: string): Promise<TextDocument>;
 }
 
+/** One project's saved reading session: tabs in open order, active tab and scroll offsets. */
+export interface ReadingProjectState {
+  openFiles: string[];
+  activeFile: string;
+  scrollTop: Record<string, number>;
+  updatedAt?: number;
+}
+
+export interface ReadingApi {
+  /** Project to reopen on launch; empty when nothing has been saved yet. */
+  lastProject(): Promise<string>;
+  state(rootPath: string): Promise<ReadingProjectState>;
+  save(rootPath: string, state: ReadingProjectState): Promise<void>;
+}
+
 export interface OutlineApi {
   getSymbols(relPath: string): Promise<SymbolNode[]>;
   symbolAt(relPath: string, position: Position): Promise<SymbolNode | null>;
@@ -465,6 +492,7 @@ export interface ChatApi {
 /** Whitelisted API exposed by preload to the renderer */
 export interface GuanzhaoAPI {
   workspace: WorkspaceApi;
+  reading: ReadingApi;
   outline: OutlineApi;
   chat: ChatApi;
   lsp: LspApi;

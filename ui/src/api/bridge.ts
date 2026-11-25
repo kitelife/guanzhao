@@ -17,7 +17,7 @@ import type {
   ProviderConfigPatch,
   ProviderTestInput,
 } from "@guanzhao/protocol";
-import { Chat, Index, Lsp, Notes, Settings, Workspace, events } from "../mygo";
+import { Chat, Index, Lsp, Notes, Reading, Settings, Workspace, events } from "../mygo";
 import type { FileNode } from "@guanzhao/protocol";
 import { outlineService } from "../lib/outline";
 
@@ -26,6 +26,11 @@ const api: GuanzhaoAPI = {
     open: (dir?: string) => Workspace.open(dir ?? ""),
     getTree: (relPath: string) => Workspace.getTree(relPath) as unknown as Promise<FileNode[]>,
     readFile: (relPath: string) => Workspace.readFile(relPath),
+  },
+  reading: {
+    lastProject: () => Reading.lastProject(),
+    state: (rootPath) => Reading.state(rootPath),
+    save: (rootPath, state) => Reading.save(rootPath, state),
   },
   outline: {
     getSymbols: (relPath: string) => outlineService.getSymbols(relPath),
@@ -66,6 +71,7 @@ const api: GuanzhaoAPI = {
     maxToolRounds: () => Settings.maxToolRounds(),
     saveMaxToolRounds: (rounds) => Settings.setMaxToolRounds(rounds),
     lspStatus: () => Settings.lspStatus(),
+    pathEnv: () => Settings.pathEnv(),
     installLsp: (command) => Settings.installLsp(command),
     providerConfig: () => Settings.providerConfig(),
     saveProviderConfig: (patch: ProviderConfigPatch) => {

@@ -7,9 +7,14 @@ import { useApp } from "../../stores/app";
 import { Field, SectionHead } from "./primitives";
 import { EmbeddingSection, type EmbeddingDraft } from "./EmbeddingSection";
 import {
+  defaultFontSize,
+  defaultFontStack,
+  emptyFontSettings,
   fontStack,
-  MAX_CONTENT_FONT_SIZE,
-  MIN_CONTENT_FONT_SIZE,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  type FontGroupSettings,
+  type FontRegion,
   type FontSettings,
 } from "../../lib/fonts";
 import { listSystemFonts } from "../../lib/system-fonts";
@@ -41,6 +46,121 @@ const SECTIONS: { id: SectionID; label: string }[] = [
 const MIN_TOOL_ROUNDS = 1;
 const MAX_TOOL_ROUNDS = 50;
 
+const FONT_GROUP_LABELS: Record<
+  FontRegion,
+  { title: string; desc: string; sample: string }
+> = {
+  sidebar: {
+    title: "文件 / 大纲 / 问题 / 引用",
+    desc: "左侧面板中的文件树、结构大纲、诊断与引用列表。",
+    sample: "src/App.tsx · 结构大纲 · L42",
+  },
+  editor: {
+    title: "编辑器内容",
+    desc: "Monaco 代码视图及其纯文本回退视图。",
+    sample: 'func main() { fmt.Println("观照") }',
+  },
+  chat: {
+    title: "提问 / 笔记",
+    desc: "右侧提问与笔记列，含笔记编辑弹窗。",
+    sample: "这段代码为什么要在这里加锁？",
+  },
+};
+
+function FontGroupCard({
+  region,
+  value,
+  fontOptions,
+  onChange,
+}: {
+  region: FontRegion;
+  value: FontGroupSettings;
+  fontOptions: string[];
+  onChange: (next: FontGroupSettings) => void;
+}) {
+  const meta = FONT_GROUP_LABELS[region];
+  const previewFamily = fontStack(value) || defaultFontStack(region);
+  const previewSize = value.size || defaultFontSize(region);
+  const sizeId = `settings-font-${region}-size`;
+  return (
+    <section className="font-group" aria-labelledby={`settings-font-${region}-title`}>
+      <header className="font-group-head">
+        <h4 id={`settings-font-${region}-title`}>{meta.title}</h4>
+        <p>{meta.desc}</p>
+      </header>
+      <div className="font-group-fields">
+        <Field
+          id={`settings-font-${region}-english`}
+          label="英文字体"
+          help="留空跟随系统默认"
+        >
+          <select
+            id={`settings-font-${region}-english`}
+            className="settings-input font-select"
+            value={value.english}
+            onChange={(e) => onChange({ ...value, english: e.target.value })}
+          >
+            <option value="">跟随系统默认</option>
+            {fontOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field
+          id={`settings-font-${region}-chinese`}
+          label="中文回退字体"
+          help="英文字体缺字时回退到该字体"
+        >
+          <select
+            id={`settings-font-${region}-chinese`}
+            className="settings-input font-select"
+            value={value.chinese}
+            onChange={(e) => onChange({ ...value, chinese: e.target.value })}
+          >
+            <option value="">不设置（跟随系统）</option>
+            {fontOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field
+          id={sizeId}
+          label="字号"
+          help={`${MIN_FONT_SIZE}–${MAX_FONT_SIZE}px，留空用默认 ${defaultFontSize(region)}px`}
+        >
+          <input
+            id={sizeId}
+            className="settings-input narrow"
+            type="number"
+            min={MIN_FONT_SIZE}
+            max={MAX_FONT_SIZE}
+            step={1}
+            value={value.size || ""}
+            placeholder={String(defaultFontSize(region))}
+            onChange={(e) =>
+              onChange({
+                ...value,
+                size: e.target.value === "" ? 0 : Number(e.target.value),
+              })
+            }
+          />
+          <span className="settings-unit">px</span>
+        </Field>
+      </div>
+      <p
+        className="font-preview font-group-preview"
+        style={{ fontFamily: previewFamily, fontSize: `${previewSize}px` }}
+      >
+        {meta.sample}
+      </p>
+    </section>
+  );
+}
+
 export function SettingsPane({
   onClose,
   returnFocus,
@@ -60,6 +180,8 @@ export function SettingsPane({
   const [systemFonts, setSystemFonts] = useState<string[] | null>(null);
   const [fontsError, setFontsError] = useState("");
   const [lspList, setLspList] = useState<LspServerStatus[]>([]);
+  const [pathEnv, setPathEnv] = useState("");
+  const [refreshingLsp, setRefreshingLsp] = useState(false);
   const [providers, setProviders] = useState<ContextProviderInfo[]>([]);
   const [installing, setInstalling] = useState<string | null>(null);
   const [installOutput, setInstallOutput] = useState("");
@@ -135,6 +257,7 @@ export function SettingsPane({
 
   const refresh = async () => {
     setLspList(await window.guanzhao.settings.lspStatus());
+    setPathEnv(await window.guanzhao.settings.pathEnv());
     applyProvider(await window.guanzhao.settings.providerConfig());
     const rounds = await window.guanzhao.settings.maxToolRounds();
     setToolRounds(rounds);
@@ -304,6 +427,17 @@ export function SettingsPane({
     await refresh();
   };
 
+  const refreshLsp = async () => {
+    setRefreshingLsp(true);
+    setInstallOutput("");
+    try {
+      setPathEnv(await window.guanzhao.settings.pathEnv());
+      setLspList(await window.guanzhao.settings.lspStatus());
+    } finally {
+      setRefreshingLsp(false);
+    }
+  };
+
   const applyFontChanges = async (next: FontSettings) => {
     setSavingFonts(true);
     setFontMsg("");
@@ -317,15 +451,25 @@ export function SettingsPane({
     }
   };
 
+  const cleanGroup = (group: FontGroupSettings): FontGroupSettings => ({
+    english: group.english.trim(),
+    chinese: group.chinese.trim(),
+    size: group.size,
+  });
+
   const saveDraftFonts = () =>
     applyFontChanges({
-      english: fontDraft.english.trim(),
-      chinese: fontDraft.chinese.trim(),
-      size: fontDraft.size,
+      sidebar: cleanGroup(fontDraft.sidebar),
+      editor: cleanGroup(fontDraft.editor),
+      chat: cleanGroup(fontDraft.chat),
     });
 
+  const updateFontGroup = (region: FontRegion, next: FontGroupSettings) => {
+    setFontDraft((draft) => ({ ...draft, [region]: next }));
+  };
+
   const resetFonts = () => {
-    const empty: FontSettings = { english: "", chinese: "", size: 0 };
+    const empty = emptyFontSettings();
     setFontDraft(empty);
     void applyFontChanges(empty);
   };
@@ -333,14 +477,15 @@ export function SettingsPane({
   // Installed fonts + fonts already in config: fonts missing on this machine stay selectable
   // instead of disappearing.
   const fontNames = new Set(systemFonts ?? []);
-  if (fonts.english) fontNames.add(fonts.english);
-  if (fonts.chinese) fontNames.add(fonts.chinese);
-  if (fontDraft.english) fontNames.add(fontDraft.english);
-  if (fontDraft.chinese) fontNames.add(fontDraft.chinese);
+  for (const source of [fonts, fontDraft]) {
+    for (const group of [source.sidebar, source.editor, source.chat]) {
+      if (group.english) fontNames.add(group.english);
+      if (group.chinese) fontNames.add(group.chinese);
+    }
+  }
   const fontOptions = [...fontNames].sort((a, b) =>
     a.localeCompare(b, undefined, { sensitivity: "base" }),
   );
-  const previewFamily = fontStack(fontDraft);
 
   return (
     <Dialog.Root
@@ -404,7 +549,7 @@ export function SettingsPane({
                 <section className="settings-section">
                   <SectionHead
                     title="外观与字体"
-                    desc="主题切换立即生效；字体与字号同时作用于代码、目录树、大纲与引用。"
+                    desc="主题切换立即生效；三个阅读区域可以分别设置字体与字号。"
                   />
 
                   <Field label="主题" help="默认亮色，切换后记住选择">
@@ -428,92 +573,20 @@ export function SettingsPane({
                     </div>
                   </Field>
 
-                  <Field
-                    id="settings-font-english"
-                    label="英文字体"
-                    help={
-                      systemFonts === null
-                        ? "正在读取系统字体…"
-                        : `已安装 ${systemFonts.length} 个字体家族`
-                    }
-                  >
-                    <select
-                      id="settings-font-english"
-                      className="settings-input font-select"
-                      value={fontDraft.english}
-                      onChange={(e) => setFontDraft({ ...fontDraft, english: e.target.value })}
-                    >
-                      <option value="">跟随系统默认</option>
-                      {fontOptions.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-
-                  <Field
-                    id="settings-font-chinese"
-                    label="中文回退字体"
-                    help="英文字体缺字时回退到该字体"
-                  >
-                    <select
-                      id="settings-font-chinese"
-                      className="settings-input font-select"
-                      value={fontDraft.chinese}
-                      onChange={(e) => setFontDraft({ ...fontDraft, chinese: e.target.value })}
-                    >
-                      <option value="">不设置（跟随系统）</option>
-                      {fontOptions.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-
-                  <Field
-                    id="settings-font-size"
-                    label="内容字号"
-                    help={`${MIN_CONTENT_FONT_SIZE}–${MAX_CONTENT_FONT_SIZE}px，留空沿用各区默认字号`}
-                  >
-                    <input
-                      id="settings-font-size"
-                      className="settings-input narrow"
-                      type="number"
-                      min={MIN_CONTENT_FONT_SIZE}
-                      max={MAX_CONTENT_FONT_SIZE}
-                      step={1}
-                      value={fontDraft.size || ""}
-                      placeholder="默认"
-                      onChange={(e) =>
-                        setFontDraft({
-                          ...fontDraft,
-                          size: e.target.value === "" ? 0 : Number(e.target.value),
-                        })
-                      }
-                    />
-                    <span className="settings-unit">px</span>
-                  </Field>
-
-                  <div className="font-preview-block">
-                    <span className="font-preview-label">预览</span>
-                    <p
-                      className="font-preview"
-                      style={
-                        previewFamily || fontDraft.size
-                          ? {
-                              fontFamily: previewFamily || undefined,
-                              fontSize: fontDraft.size || undefined,
-                            }
-                          : undefined
-                      }
-                    >
-                      The quick brown fox jumps over the lazy dog. 中英混排预览：观照代码辅助阅读。
-                    </p>
+                  <div className="font-groups">
+                    {(["sidebar", "editor", "chat"] as FontRegion[]).map((region) => (
+                      <FontGroupCard
+                        key={region}
+                        region={region}
+                        value={fontDraft[region]}
+                        fontOptions={fontOptions}
+                        onChange={(next) => updateFontGroup(region, next)}
+                      />
+                    ))}
                   </div>
                   <p className="settings-help">
-                    字体留空时使用默认等宽字体，字号留空时保留各区默认值；未安装的字体仍会保留在列表中。
+                    字体留空时使用该区域的默认字体，字号留空时保留该区域的默认字号；未安装的字体仍会保留在列表中。
+                    {systemFonts !== null && ` 已读取 ${systemFonts.length} 个字体家族。`}
                   </p>
                   {fontsError && <p className="settings-help">{fontsError}</p>}
 
@@ -545,6 +618,22 @@ export function SettingsPane({
                     title="语言服务"
                     desc="悬停、跳转、引用与诊断依赖这些服务；代码大纲与作用域仍由 tree-sitter 提供。"
                   />
+                  <div className="lsp-toolbar">
+                    <button
+                      type="button"
+                      className="settings-action"
+                      disabled={refreshingLsp || installing !== null}
+                      onClick={() => void refreshLsp()}
+                    >
+                      {refreshingLsp ? "检测中…" : "重新检测"}
+                    </button>
+                    <div className="lsp-path">
+                      <span className="lsp-path-label">当前 PATH</span>
+                      <code title={pathEnv || undefined}>
+                        {pathEnv || "（未读取到 PATH）"}
+                      </code>
+                    </div>
+                  </div>
                   {lspList.length === 0 ? (
                     <p className="settings-help">正在检测已安装的语言服务…</p>
                   ) : (

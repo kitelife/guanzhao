@@ -30,6 +30,15 @@ type TextDocument struct {
 	Truncated bool   `json:"truncated"`
 }
 
+// ReadingProjectState is one project's saved reading session: open editor tabs in tab
+// order, the active tab, and each tab's scroll offset.
+type ReadingProjectState struct {
+	OpenFiles  []string       `json:"openFiles"`
+	ActiveFile string         `json:"activeFile"`
+	ScrollTop  map[string]int `json:"scrollTop"`
+	UpdatedAt  int64          `json:"updatedAt,omitempty"`
+}
+
 type SymbolNode struct {
 	ID        string       `json:"id"`
 	Kind      string       `json:"kind"`
@@ -212,21 +221,73 @@ type InstallResult struct {
 	Output string `json:"output"`
 }
 
-// FontConfig is the UI font config (primary Latin font + Chinese fallback font + content font size;
+// FontGroup is one region's font config (primary Latin font + Chinese fallback font + size;
 // empty/0 = system default).
-type FontConfig struct {
+type FontGroup struct {
 	English string `json:"english"`
 	Chinese string `json:"chinese"`
-	// Size is the unified font size for code views, file tree, outline, questions, and references (px);
-	// 0 = each area's default.
+	// Size is the region's font size in px; 0 = the region's default.
 	Size int `json:"size"`
 }
 
-// FontConfigPatch updates only the provided font fields; empty string/0 restores the system default.
-type FontConfigPatch struct {
+// FontConfig holds the three independently configurable reading regions:
+// the side panel (files/outline/problems/references), the editor, and the
+// chat/notes column.
+type FontConfig struct {
+	Sidebar FontGroup `json:"sidebar"`
+	Editor  FontGroup `json:"editor"`
+	Chat    FontGroup `json:"chat"`
+}
+
+// UnmarshalJSON migrates the legacy flat font config (english/chinese/size) by applying it
+// to all three regions; the grouped shape is read as-is.
+func (c *FontConfig) UnmarshalJSON(data []byte) error {
+	type group struct {
+		English string `json:"english"`
+		Chinese string `json:"chinese"`
+		Size    int    `json:"size"`
+	}
+	var raw struct {
+		Sidebar *group `json:"sidebar"`
+		Editor  *group `json:"editor"`
+		Chat    *group `json:"chat"`
+		// Legacy pre-region fields.
+		English string `json:"english"`
+		Chinese string `json:"chinese"`
+		Size    int    `json:"size"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	toGroup := func(g *group) FontGroup {
+		if g == nil {
+			return FontGroup{}
+		}
+		return FontGroup{English: g.English, Chinese: g.Chinese, Size: g.Size}
+	}
+	c.Sidebar = toGroup(raw.Sidebar)
+	c.Editor = toGroup(raw.Editor)
+	c.Chat = toGroup(raw.Chat)
+	if raw.Sidebar == nil && raw.Editor == nil && raw.Chat == nil &&
+		(raw.English != "" || raw.Chinese != "" || raw.Size != 0) {
+		legacy := FontGroup{English: raw.English, Chinese: raw.Chinese, Size: raw.Size}
+		c.Sidebar, c.Editor, c.Chat = legacy, legacy, legacy
+	}
+	return nil
+}
+
+// FontGroupPatch updates only the provided fields of one region.
+type FontGroupPatch struct {
 	English *string `json:"english,omitempty"`
 	Chinese *string `json:"chinese,omitempty"`
 	Size    *int    `json:"size,omitempty"`
+}
+
+// FontConfigPatch updates only the provided regions/fields; empty string/0 restores defaults.
+type FontConfigPatch struct {
+	Sidebar *FontGroupPatch `json:"sidebar,omitempty"`
+	Editor  *FontGroupPatch `json:"editor,omitempty"`
+	Chat    *FontGroupPatch `json:"chat,omitempty"`
 }
 
 // ProviderConfig is the chat model config (the API key is never returned).

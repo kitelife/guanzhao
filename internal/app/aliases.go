@@ -47,6 +47,8 @@ type (
 	InstallResult   = model.InstallResult
 	OpenResult      = model.OpenResult
 
+	ReadingProjectState = model.ReadingProjectState
+
 	FontConfig          = model.FontConfig
 	FontConfigPatch     = model.FontConfigPatch
 	ProviderConfig      = model.ProviderConfig

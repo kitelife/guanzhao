@@ -1,8 +1,10 @@
 package prefs
 
 import (
-	"errors"
 	"dev.guanzhao.app/desktop/internal/model"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -64,27 +66,52 @@ func TestFontPreference(t *testing.T) {
 		t.Fatalf("default fonts = %+v, want empty (system)", got)
 	}
 	if err := prefs.SetFonts(model.FontConfigPatch{
-		English: strPtr("Inter"), Chinese: strPtr(" PingFang SC "), Size: intPtr(16),
+		Sidebar: &model.FontGroupPatch{English: strPtr("Inter"), Chinese: strPtr(" PingFang SC "), Size: intPtr(16)},
+		Editor:  &model.FontGroupPatch{English: strPtr("JetBrains Mono"), Size: intPtr(14)},
+		Chat:    &model.FontGroupPatch{Chinese: strPtr("Songti SC"), Size: intPtr(15)},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	got := newPreferencesWithSecrets(dir, &memorySecrets{}).Fonts()
-	if got.English != "Inter" || got.Chinese != "PingFang SC" || got.Size != 16 {
-		t.Fatalf("persisted fonts = %+v", got)
+	if got.Sidebar.English != "Inter" || got.Sidebar.Chinese != "PingFang SC" || got.Sidebar.Size != 16 {
+		t.Fatalf("persisted sidebar fonts = %+v", got.Sidebar)
 	}
-	if err := prefs.SetFonts(model.FontConfigPatch{Size: intPtr(100)}); err != nil {
-		t.Fatal(err)
+	if got.Editor.English != "JetBrains Mono" || got.Editor.Size != 14 {
+		t.Fatalf("persisted editor fonts = %+v", got.Editor)
 	}
-	if got := newPreferencesWithSecrets(dir, &memorySecrets{}).Fonts(); got.Size != maxContentFontSize {
-		t.Fatalf("font size not clamped: %+v", got)
+	if got.Chat.Chinese != "Songti SC" || got.Chat.Size != 15 {
+		t.Fatalf("persisted chat fonts = %+v", got.Chat)
 	}
 	if err := prefs.SetFonts(model.FontConfigPatch{
-		English: strPtr(""), Chinese: strPtr(""), Size: intPtr(0),
+		Editor: &model.FontGroupPatch{Size: intPtr(100)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := newPreferencesWithSecrets(dir, &memorySecrets{}).Fonts(); got.Editor.Size != maxContentFontSize {
+		t.Fatalf("font size not clamped: %+v", got.Editor)
+	}
+	if err := prefs.SetFonts(model.FontConfigPatch{
+		Sidebar: &model.FontGroupPatch{English: strPtr(""), Chinese: strPtr(""), Size: intPtr(0)},
+		Editor:  &model.FontGroupPatch{English: strPtr(""), Chinese: strPtr(""), Size: intPtr(0)},
+		Chat:    &model.FontGroupPatch{English: strPtr(""), Chinese: strPtr(""), Size: intPtr(0)},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if got := newPreferencesWithSecrets(dir, &memorySecrets{}).Fonts(); got != (model.FontConfig{}) {
 		t.Fatalf("fonts not reset: %+v", got)
+	}
+}
+
+func TestLegacyFontConfigMigratesToAllRegions(t *testing.T) {
+	dir := t.TempDir()
+	legacy := []byte(`{"font":{"english":"Inter","chinese":"PingFang SC","size":16}}`)
+	if err := os.WriteFile(filepath.Join(dir, "preferences.json"), legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := newPreferencesWithSecrets(dir, &memorySecrets{}).Fonts()
+	want := model.FontGroup{English: "Inter", Chinese: "PingFang SC", Size: 16}
+	if got.Sidebar != want || got.Editor != want || got.Chat != want {
+		t.Fatalf("legacy fonts not migrated: %+v", got)
 	}
 }
 

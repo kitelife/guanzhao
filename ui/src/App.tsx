@@ -15,7 +15,7 @@ import { useApp } from "./stores/app";
 const CHAT_WIDTH_KEY = "guanzhao.chatWidthPct";
 const DEFAULT_CHAT_WIDTH_PCT = 20;
 const MIN_CHAT_WIDTH_PCT = 10;
-const MAX_CHAT_WIDTH_PCT = 50;
+const MAX_CHAT_WIDTH_PCT = 70;
 
 function clampChatWidthPct(value: number): number {
   return Math.min(MAX_CHAT_WIDTH_PCT, Math.max(MIN_CHAT_WIDTH_PCT, value));
@@ -44,6 +44,8 @@ export default function App() {
   const lastError = useApp((s) => s.lastError);
   const syncTheme = useApp((s) => s.syncTheme);
   const syncFonts = useApp((s) => s.syncFonts);
+  const restoreReading = useApp((s) => s.restoreReading);
+  const flushReading = useApp((s) => s.flushReading);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [chatWidthPct, setChatWidthPct] = useState(initialChatWidthPct);
@@ -52,7 +54,20 @@ export default function App() {
   useEffect(() => {
     void syncTheme();
     void syncFonts();
-  }, [syncTheme, syncFonts]);
+    void restoreReading();
+  }, [syncTheme, syncFonts, restoreReading]);
+
+  useEffect(() => {
+    const flush = () => {
+      void flushReading();
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+    };
+  }, [flushReading]);
 
   useEffect(() => {
     try {

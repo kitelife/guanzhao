@@ -17,6 +17,7 @@ func main() {
 		return
 	}
 
+	app.InitPathEnv()
 	a := app.New()
 	for _, bindable := range a.Bindables() {
 		mygo.BindAs(bindable.Name, bindable.Service)

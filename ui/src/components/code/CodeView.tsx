@@ -16,8 +16,9 @@ import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 import { languageByPath, LANGUAGES } from "@guanzhao/lang-registry";
 import type { TextDocument } from "@guanzhao/protocol";
-import { contentFontSize, contentFontStack } from "../../lib/fonts";
+import { editorFontSize, editorFontStack } from "../../lib/fonts";
 import { useApp } from "../../stores/app";
+import { EditorTabs } from "./EditorTabs";
 
 /** Relative path (model.uri adds a leading slash) */
 function relPathOf(model: monaco.editor.ITextModel): string {
@@ -140,6 +141,8 @@ export function CodeView() {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const decorations = useRef<string[]>([]);
+  /** Keep each tab's scroll position while switching files. */
+  const scrollPositions = useRef<Record<string, number>>({});
   const currentDoc = useApp((s) => s.currentDoc);
   const theme = useApp((s) => s.theme);
   const fonts = useApp((s) => s.fonts);
@@ -163,9 +166,9 @@ export function CodeView() {
   }, [theme]);
 
   useEffect(() => {
-    const size = contentFontSize(fonts);
+    const size = editorFontSize(fonts);
     editor.current?.updateOptions({
-      fontFamily: contentFontStack(fonts),
+      fontFamily: editorFontStack(fonts),
       fontSize: size,
       lineHeight: codeLineHeight(size),
     });
@@ -181,9 +184,9 @@ export function CodeView() {
         readOnly: true,
         minimap: { enabled: true },
         glyphMargin: true,
-        fontSize: contentFontSize(fonts),
-        fontFamily: contentFontStack(fonts),
-        lineHeight: codeLineHeight(contentFontSize(fonts)),
+        fontSize: editorFontSize(fonts),
+        fontFamily: editorFontStack(fonts),
+        lineHeight: codeLineHeight(editorFontSize(fonts)),
         automaticLayout: false,
         // On some WebKit versions (Safari 26 / WKWebView) the EditContext path
         // prevents the editor from rendering, so force the mature textarea input channel.
@@ -228,6 +231,16 @@ export function CodeView() {
       }
     });
     const curSub = ed.onDidChangeCursorPosition((e) => setCursorLine(e.position.lineNumber - 1));
+
+    // Keep the store's scroll offsets fresh for per-project reading-state persistence.
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+    const scrollSub = ed.onDidScrollChange(() => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        const model = ed.getModel();
+        if (model) useApp.getState().setDocScrollTop(relPathOf(model), ed.getScrollTop());
+      }, 150);
+    });
 
     // Cmd/Ctrl+Click → go to definition (via the app's own open flow, cross-file aware)
     const gotoDefinition = async (model: monaco.editor.ITextModel, line: number, column: number) => {
@@ -281,6 +294,8 @@ export function CodeView() {
       observer?.disconnect();
       selSub.dispose();
       curSub.dispose();
+      scrollSub.dispose();
+      if (scrollTimer) clearTimeout(scrollTimer);
       mouseSub.dispose();
       ed.dispose();
       editor.current = null;
@@ -305,9 +320,24 @@ export function CodeView() {
       languageByPath(currentDoc.path)?.monacoId ?? "plaintext",
       uri,
     );
+    const path = currentDoc.path;
+    const projectRoot = useApp.getState().rootPath;
     ed.setModel(model);
     ed.layout();
-    return () => model.dispose();
+    const savedTop = scrollPositions.current[path] ?? useApp.getState().scrollTops[path];
+    if (savedTop) ed.setScrollTop(savedTop);
+    return () => {
+      if (
+        editor.current === ed &&
+        ed.getModel() === model &&
+        useApp.getState().rootPath === projectRoot
+      ) {
+        const top = ed.getScrollTop();
+        scrollPositions.current[path] = top;
+        useApp.getState().setDocScrollTop(path, top);
+      }
+      model.dispose();
+    };
   }, [currentDoc]);
 
   // Render verification: Monaco may "create successfully but render an empty view"
@@ -418,6 +448,7 @@ export function CodeView() {
   // so an early return in the empty state (no host) means the editor is never created.
   return (
     <div className="codeview">
+      <EditorTabs />
       {currentDoc && (
         <div className="codeview-header">
           <span className="path">{currentDoc.path}</span>

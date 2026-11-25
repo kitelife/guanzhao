@@ -6,6 +6,7 @@ import (
 	"dev.guanzhao.app/desktop/internal/llm"
 	"dev.guanzhao.app/desktop/internal/symbols"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -42,6 +43,10 @@ type Settings struct {
 
 // LspStatus returns detection results for each language server.
 func (s *Settings) LspStatus() []LspServerStatus { return lspStatusRows(s.app.lsp.Status()) }
+
+// PathEnv returns the process PATH, after InitPathEnv has merged the login shell's
+// PATH. Shown in settings so a missing server can be traced to PATH resolution.
+func (s *Settings) PathEnv() string { return os.Getenv("PATH") }
 
 // lspStatusRows groups languages by server command (C/C++ → clangd,
 // TypeScript/JavaScript → tsserver); a row is active when any of its languages has a
@@ -98,11 +103,12 @@ func (s *Settings) InstallLsp(ctx context.Context, command string) InstallResult
 	if len(text) > 8000 {
 		text = text[len(text)-8000:]
 	}
+	manualHint := "\n\n可手动执行以下命令安装：\n" + installCmd
 	if runCtx.Err() == context.DeadlineExceeded {
-		return InstallResult{OK: false, Output: text + "\n（安装超时 120s，已中止）"}
+		return InstallResult{OK: false, Output: text + "\n（安装超时 120s，已中止）" + manualHint}
 	}
 	if err != nil {
-		return InstallResult{OK: false, Output: strings.TrimSpace(text) + "\n" + err.Error()}
+		return InstallResult{OK: false, Output: strings.TrimSpace(text) + "\n" + err.Error() + manualHint}
 	}
 	return InstallResult{OK: true, Output: strings.TrimSpace(text)}
 }

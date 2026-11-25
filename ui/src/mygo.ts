@@ -124,21 +124,36 @@ export interface FileNode {
 }
 
 /**
- * FontConfig is the UI font config (primary Latin font + Chinese fallback font + content font size;
- * empty/0 = system default).
+ * FontConfig holds the three independently configurable reading regions:
+ * the side panel (files/outline/problems/references), the editor, and the
+ * chat/notes column.
  */
 export interface FontConfig {
+  sidebar: FontGroup;
+  editor: FontGroup;
+  chat: FontGroup;
+}
+
+/** FontConfigPatch updates only the provided regions/fields; empty string/0 restores defaults. */
+export interface FontConfigPatch {
+  sidebar?: FontGroupPatch;
+  editor?: FontGroupPatch;
+  chat?: FontGroupPatch;
+}
+
+/**
+ * FontGroup is one region's font config (primary Latin font + Chinese fallback font + size;
+ * empty/0 = system default).
+ */
+export interface FontGroup {
   english: string;
   chinese: string;
-  /**
-   * Size is the unified font size for code views, file tree, outline, questions, and references (px);
-   * 0 = each area's default.
-   */
+  /** Size is the region's font size in px; 0 = the region's default. */
   size: number;
 }
 
-/** FontConfigPatch updates only the provided font fields; empty string/0 restores the system default. */
-export interface FontConfigPatch {
+/** FontGroupPatch updates only the provided fields of one region. */
+export interface FontGroupPatch {
   english?: string;
   chinese?: string;
   size?: number;
@@ -260,6 +275,17 @@ export interface Range {
   end: Position;
 }
 
+/**
+ * ReadingProjectState is one project's saved reading session: open editor tabs in tab
+ * order, the active tab, and each tab's scroll offset.
+ */
+export interface ReadingProjectState {
+  openFiles: string[];
+  activeFile: string;
+  scrollTop: Record<string, number>;
+  updatedAt?: number;
+}
+
 export interface ReplayMessage {
   id: string;
   role: string;
@@ -333,6 +359,18 @@ export const Workspace = {
   },
   readFile(relPath: string): Promise<TextDocument> {
     return call("Workspace.ReadFile", relPath);
+  },
+} as const;
+
+export const Reading = {
+  lastProject(): Promise<string> {
+    return call("Reading.LastProject");
+  },
+  save(rootPath: string, state: ReadingProjectState): Promise<void> {
+    return call("Reading.Save", rootPath, state);
+  },
+  state(rootPath: string): Promise<ReadingProjectState> {
+    return call("Reading.State", rootPath);
   },
 } as const;
 
@@ -420,6 +458,9 @@ export const Settings = {
   },
   maxToolRounds(): Promise<number> {
     return call("Settings.MaxToolRounds");
+  },
+  pathEnv(): Promise<string> {
+    return call("Settings.PathEnv");
   },
   providerConfig(): Promise<ProviderConfig> {
     return call("Settings.ProviderConfig");
