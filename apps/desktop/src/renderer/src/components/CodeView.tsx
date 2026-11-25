@@ -17,6 +17,13 @@ function relPathOf(model: monaco.editor.ITextModel): string {
   return model.uri.path.replace(/^\//, "");
 }
 
+/**
+ * Monaco 侧只注册 hover。
+ *
+ * 定义/引用**不能**用 Monaco 的 provider 实现：它要求目标文件已有 text model，
+ * 而本应用按需加载文件，跨文件结果会落空（之前的实现因此只能"跳到已打开文件"）。
+ * 改为 Cmd/Ctrl+Click 与右键菜单走应用自己的 openFileAt 流程（见下方 editor effect）。
+ */
 let lspProvidersRegistered = false;
 function registerLspProviders(): void {
   if (lspProvidersRegistered) return;
@@ -42,42 +49,6 @@ function registerLspProviders(): void {
               )
             : undefined,
         };
-      },
-    });
-
-    monaco.languages.registerDefinitionProvider(monacoId, {
-      provideDefinition: async (model, position) => {
-        const defs = await window.guanzhao.lsp.definition(relPathOf(model), {
-          line: position.lineNumber - 1,
-          column: position.column - 1,
-        });
-        return defs.map((d) => ({
-          uri: monaco.Uri.file(d.path),
-          range: new monaco.Range(
-            d.range.start.line + 1,
-            d.range.start.column + 1,
-            d.range.end.line + 1,
-            d.range.end.column + 1,
-          ),
-        }));
-      },
-    });
-
-    monaco.languages.registerReferenceProvider(monacoId, {
-      provideReferences: async (model, position) => {
-        const refs = await window.guanzhao.lsp.references(relPathOf(model), {
-          line: position.lineNumber - 1,
-          column: position.column - 1,
-        });
-        return refs.map((r) => ({
-          uri: monaco.Uri.file(r.path),
-          range: new monaco.Range(
-            r.range.start.line + 1,
-            r.range.start.column + 1,
-            r.range.end.line + 1,
-            r.range.end.column + 1,
-          ),
-        }));
       },
     });
   }
@@ -151,9 +122,57 @@ export function CodeView() {
     });
     const curSub = ed.onDidChangeCursorPosition((e) => setCursorLine(e.position.lineNumber - 1));
 
+    // Cmd/Ctrl+Click → 转到定义（走应用自己的打开流程，支持跨文件）
+    const gotoDefinition = async (model: monaco.editor.ITextModel, line: number, column: number) => {
+      const defs = await window.guanzhao.lsp.definition(relPathOf(model), {
+        line: line - 1,
+        column: column - 1,
+      });
+      const def = defs[0];
+      if (!def) return;
+      await useApp.getState().openFileAt(def.path, def.range.start.line, def.range.end.line);
+    };
+    const mouseSub = ed.onMouseDown((e) => {
+      if (!(e.event.metaKey || e.event.ctrlKey)) return;
+      const model = ed.getModel();
+      const pos = e.target.position;
+      if (!model || !pos) return;
+      if (useApp.getState().selection) return; // 有选区时 Cmd+Click 保留多光标语义
+      e.event.preventDefault();
+      void gotoDefinition(model, pos.lineNumber, pos.column);
+    });
+
+    ed.addAction({
+      id: "guanzhao.gotoDefinition",
+      label: "转到定义",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 1,
+      run: (editor) => {
+        const model = editor.getModel();
+        const pos = editor.getPosition();
+        if (model && pos) void gotoDefinition(model, pos.lineNumber, pos.column);
+      },
+    });
+    ed.addAction({
+      id: "guanzhao.findReferences",
+      label: "查找引用",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 2,
+      run: (editor) => {
+        const model = editor.getModel();
+        const pos = editor.getPosition();
+        if (!model || !pos) return;
+        void useApp.getState().findReferences(relPathOf(model), {
+          line: pos.lineNumber - 1,
+          column: pos.column - 1,
+        });
+      },
+    });
+
     return () => {
       selSub.dispose();
       curSub.dispose();
+      mouseSub.dispose();
       ed.dispose();
       editor.current = null;
     };

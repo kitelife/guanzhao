@@ -8,7 +8,6 @@ import type {
   LspServerStatus,
   PiStatus,
 } from "@guanzhao/protocol";
-import { useApp } from "../stores";
 
 interface EmbeddingDraft {
   enabled: boolean;
@@ -327,7 +326,6 @@ export function SettingsPane({ onClose }: { onClose: () => void }) {
               className="ghost"
               onClick={() => {
                 void window.guanzhao.settings.rebuildIndex();
-                useApp.getState().openWorkspace();
                 onClose();
               }}
             >

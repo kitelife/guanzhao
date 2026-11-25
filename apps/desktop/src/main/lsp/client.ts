@@ -3,7 +3,9 @@
  * 纯 Node，不依赖 electron（便于集成测试）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createMessageConnection,
   StreamMessageReader,
@@ -12,6 +14,7 @@ import {
 } from "vscode-jsonrpc/node";
 import {
   DefinitionRequest,
+  DidChangeTextDocumentNotification,
   DidOpenTextDocumentNotification,
   DocumentSymbolRequest,
   ExitNotification,
@@ -37,12 +40,17 @@ import { symbolId } from "@guanzhao/shared";
 
 const REQUEST_TIMEOUT = 10_000;
 
+/** 绝对路径 → file URI（使用标准库，正确处理空格/中文/Windows 盘符） */
 export function pathToUri(absPath: string): string {
-  return "file://" + absPath.split(path.sep).join("/");
+  return pathToFileURL(absPath).href;
 }
 
 export function uriToPath(uri: string): string {
-  return decodeURIComponent(uri.replace(/^file:\/\//, ""));
+  try {
+    return fileURLToPath(uri);
+  } catch {
+    return decodeURIComponent(uri.replace(/^file:\/\//, ""));
+  }
 }
 
 function toRange(r: { start: { line: number; character: number }; end: { line: number; character: number } }): Range {
@@ -117,7 +125,8 @@ export interface LspSessionOptions {
 export class LspSession {
   private connection: MessageConnection | null = null;
   private proc: ChildProcess | null = null;
-  private openedDocs = new Map<string, number>(); // uri -> version
+  /** uri -> 已同步内容（版本与内容指纹），内容变化时发送 didChange */
+  private openedDocs = new Map<string, { version: number; digest: string }>();
   private settled = false;
   dead = false;
   supportsSymbols = false;
@@ -137,6 +146,19 @@ export class LspSession {
     proc.on("exit", () => {
       this.dead = true;
     });
+    // spawn 失败（如 server 未安装）会 emit 'error'：必须监听，否则 Node 直接抛未捕获异常
+    const exitFailure = new Promise<never>((_, reject) => {
+      proc.once("error", (err) => {
+        this.dead = true;
+        reject(new Error(`LSP 启动失败（${this.opts.command}）：${err.message}`));
+      });
+      proc.once("exit", (code) => {
+        this.dead = true;
+        reject(new Error(`LSP 进程退出（code ${code}）`));
+      });
+    });
+    // 已由 race 消费，避免 initialize 成功后进程正常退出时产生 unhandled rejection
+    exitFailure.catch(() => {});
     proc.stderr?.on("data", () => {
       /* server 日志暂不处理，M3 接日志面板 */
     });
@@ -167,23 +189,28 @@ export class LspSession {
     connection.listen();
 
     const initResult = await this.withTimeout(
-      connection.sendRequest(InitializeRequest.type, {
-        processId: process.pid,
-        rootUri: pathToUri(this.opts.rootPath),
-        workspaceFolders: [{ uri: pathToUri(this.opts.rootPath), name: path.basename(this.opts.rootPath) }],
-        capabilities: {
-          textDocument: {
-            hover: { contentFormat: ["markdown", "plaintext"] },
-            definition: { linkSupport: true },
-            references: {},
-            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-            synchronization: {},
-            // 部分 server（如 typescript-language-server）检查该能力声明后才推送诊断
-            publishDiagnostics: { relatedInformation: true, versionSupport: false },
+      Promise.race([
+        connection.sendRequest(InitializeRequest.type, {
+          processId: process.pid,
+          rootUri: pathToUri(this.opts.rootPath),
+          workspaceFolders: [
+            { uri: pathToUri(this.opts.rootPath), name: path.basename(this.opts.rootPath) },
+          ],
+          capabilities: {
+            textDocument: {
+              hover: { contentFormat: ["markdown", "plaintext"] },
+              definition: { linkSupport: true },
+              references: {},
+              documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+              synchronization: {},
+              // 部分 server（如 typescript-language-server）检查该能力声明后才推送诊断
+              publishDiagnostics: { relatedInformation: true, versionSupport: false },
+            },
+            workspace: { workspaceFolders: true },
           },
-          workspace: { workspaceFolders: true },
-        },
-      }),
+        }),
+        exitFailure,
+      ]),
       15_000,
       "initialize",
     );
@@ -198,12 +225,14 @@ export class LspSession {
   }
 
   private withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-    return Promise.race([
-      p,
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`LSP ${label} 超时（${ms}ms）`)), ms),
-      ),
-    ]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`LSP ${label} 超时（${ms}ms）`)), ms);
+      timer.unref?.();
+    });
+    return Promise.race([p, timeout]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
   }
 
   private get conn(): MessageConnection {
@@ -222,17 +251,29 @@ export class LspSession {
     await new Promise((r) => setTimeout(r, 1200));
   }
 
-  /** 只读工具无需同步变更：首次使用 didOpen，版本不变不重发 */
+  /**
+   * 只读工具无需增量编辑，但文件内容可能在外部被修改（git checkout / 其他编辑器），
+   * 因此打开后按内容指纹判断是否发送 didChange，避免 server 用旧文本回答。
+   */
   private async ensureOpen(relPath: string, text: string): Promise<string> {
     const abs = path.resolve(this.opts.rootPath, relPath);
     const uri = pathToUri(abs);
-    if (!this.openedDocs.has(uri)) {
-      const version = 1;
+    const digest = createHash("sha1").update(text).digest("hex");
+    const existing = this.openedDocs.get(uri);
+    if (!existing) {
       await this.conn.sendNotification(DidOpenTextDocumentNotification.type, {
-        textDocument: { uri, languageId: this.opts.languageId, version, text },
+        textDocument: { uri, languageId: this.opts.languageId, version: 1, text },
       });
-      this.openedDocs.set(uri, version);
+      this.openedDocs.set(uri, { version: 1, digest });
+      return uri;
     }
+    if (existing.digest === digest) return uri;
+    const version = existing.version + 1;
+    await this.conn.sendNotification(DidChangeTextDocumentNotification.type, {
+      textDocument: { uri, version },
+      contentChanges: [{ text }],
+    });
+    this.openedDocs.set(uri, { version, digest });
     return uri;
   }
 

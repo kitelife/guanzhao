@@ -1,13 +1,13 @@
 /**
  * preload —— contextBridge 白名单 API（contextIsolation + sandbox 下运行）。
+ *
+ * 重要：sandbox preload 只能 require electron 内置模块，因此这里**只能**引入
+ * 零运行时依赖的 `@guanzhao/protocol/ipc`（纯常量）与 `import type` 类型；
+ * 绝不可引入 `@guanzhao/protocol` 主入口（会带上 zod，sandbox 下加载失败）。
  */
 import { contextBridge, ipcRenderer } from "electron";
-import {
-  IPC,
-  type ChatStreamEvent,
-  type GuanzhaoAPI,
-  type IndexProgressEvent,
-} from "@guanzhao/protocol";
+import { IPC } from "@guanzhao/protocol/ipc";
+import type { ChatStreamEvent, GuanzhaoAPI, IndexProgressEvent } from "@guanzhao/protocol";
 
 const api: GuanzhaoAPI = {
   workspace: {

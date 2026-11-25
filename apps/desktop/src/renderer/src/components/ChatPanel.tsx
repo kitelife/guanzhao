@@ -7,11 +7,42 @@ import Markdown from "react-markdown";
 import type { ReplayMessage, SessionMeta, SessionReplay } from "@guanzhao/protocol";
 import { useApp } from "../stores";
 
-/** [path:start-end] 引用 → 可点击跳转到行并高亮（urlTransform 放行 ref: 协议） */
+/**
+ * `[path:start-end]` 引用 → 可点击跳转到行并高亮。
+ *
+ * 两个必须注意的点：
+ * 1. 只能在代码围栏外的正文里做替换 —— 否则代码块中的 `[a.ts:1-2]` 会被改写，
+ *    渲染出可见的 `[...](ref:...)` 垃圾文本；
+ * 2. `urlTransform` 不能直接放行任意 URL，否则模型输出的 `javascript:` 链接
+ *    点击后会在渲染进程执行脚本（渲染进程持有完整 IPC 白名单）。
+ */
+const REF_PATTERN = /\[([\w./\\-]+:\d+-\d+)\]/g;
+const INLINE_CODE = /(`[^`]*`)/g;
+const SAFE_URL = /^(ref:|https?:|mailto:|#)/i;
+
+function linkifyRefs(markdown: string): string {
+  let inFence = false;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      if (/^\s*(```|~~~)/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      // 行内代码段保持原样
+      return line
+        .split(INLINE_CODE)
+        .map((part, i) => (i % 2 === 1 ? part : part.replace(REF_PATTERN, "[$1](ref:$1)")))
+        .join("");
+    })
+    .join("\n");
+}
+
 function renderWithRefs(content: string) {
   return (
     <Markdown
-      urlTransform={(url) => url}
+      urlTransform={(url) => (SAFE_URL.test(url) ? url : "")}
       components={{
         a: ({ children, href }) => {
           if (href?.startsWith("ref:")) {
@@ -30,11 +61,16 @@ function renderWithRefs(content: string) {
               </span>
             );
           }
-          return <a href={href}>{children}</a>;
+          // 外部链接交给系统浏览器（主进程 setWindowOpenHandler 已拦截）
+          return (
+            <a href={href} target="_blank" rel="noreferrer">
+              {children}
+            </a>
+          );
         },
       }}
     >
-      {content.replace(/\[([\w./\\-]+:\d+-\d+)\]/g, "[$1](ref:$1)")}
+      {linkifyRefs(content)}
     </Markdown>
   );
 }
@@ -92,6 +128,7 @@ export function ChatPanel() {
   const messages = useApp((s) => s.messages);
   const streaming = useApp((s) => s.streaming);
   const ask = useApp((s) => s.ask);
+  const abort = useApp((s) => s.abort);
   const newConversation = useApp((s) => s.newConversation);
   const resumeSession = useApp((s) => s.resumeSession);
   const beginNoteFromAnswer = useApp((s) => s.beginNoteFromAnswer);
@@ -266,6 +303,11 @@ export function ChatPanel() {
         <button className="primary" disabled={streaming} onClick={submit}>
           {streaming ? "生成中…" : "发送"}
         </button>
+        {streaming && (
+          <button className="ghost" onClick={() => void abort()} title="中止本轮回答">
+            停止
+          </button>
+        )}
       </div>
     </div>
   );

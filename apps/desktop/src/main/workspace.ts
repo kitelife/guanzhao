@@ -2,6 +2,7 @@
  * WorkspaceService —— 项目生命周期、文件树、忽略规则（设计文档 5.1）。
  */
 import { dialog } from "electron";
+import { watch } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import ignore, { type Ignore } from "ignore";
@@ -124,8 +125,70 @@ export class WorkspaceService {
     return stat.mtimeMs;
   }
 
-  /** 遍历已注册语言的源码文件（忽略规则生效），供索引构建 */
-  async listSourceFiles(cap = 5000): Promise<Array<{ path: string; mtime: number; size: number }>> {
+  /** 文件元信息（监听回调里判断新增/修改/删除用；不存在返回 exists=false） */
+  async fileMeta(relPath: string): Promise<{ exists: boolean; mtime: number; size: number }> {
+    try {
+      const stat = await fs.stat(this.resolve(relPath));
+      if (!stat.isFile()) return { exists: false, mtime: 0, size: 0 };
+      return { exists: true, mtime: stat.mtimeMs, size: stat.size };
+    } catch {
+      return { exists: false, mtime: 0, size: 0 };
+    }
+  }
+
+  /**
+   * 监听已注册语言源码文件的变更（用于索引增量更新）。
+   * 使用 `fs.watch({ recursive: true })`（macOS / Windows / Linux 均支持），
+   * 不引入额外依赖；回调只负责上报相对路径，防抖与判定交给 IndexRuntime。
+   * 返回取消函数。
+   */
+  watchSourceChanges(onChange: (relPath: string) => void): () => void {
+    const root = this.rootPath;
+    if (!root) return () => {};
+    let watcher: ReturnType<typeof watch> | null = null;
+    try {
+      watcher = watch(root, { recursive: true }, (_event, filename) => {
+        if (!filename) return;
+        try {
+          const raw = String(filename);
+          // 不同平台/实现可能给相对或绝对路径，统一成相对项目根的 '/' 形式
+          const relPath = (path.isAbsolute(raw) ? path.relative(root, raw) : raw)
+            .split(path.sep)
+            .join("/");
+          if (!relPath || relPath.startsWith("..")) return;
+          if (relPath === ".gitignore") {
+            void this.reloadIgnores();
+            return;
+          }
+          if (this.ig.ignores(relPath)) return;
+          if (!languageByPath(relPath)) return;
+          onChange(relPath);
+        } catch {
+          /* ignore 库对异常路径会抛错；单个事件失败不影响监听 */
+        }
+      });
+      watcher.on("error", () => {
+        /* 监听失败不影响阅读，索引退化为打开时全量 */
+      });
+    } catch {
+      return () => {};
+    }
+    const active = watcher;
+    return () => {
+      try {
+        active?.close();
+      } catch {
+        /* 已关闭 */
+      }
+    };
+  }
+
+  /**
+   * 遍历已注册语言的源码文件（忽略规则生效），供索引构建。
+   * cap 是安全上限（避免误开 home 目录等巨量目录时长时间阻塞），
+   * 不是性能目标：真正的 10 万文件级能力需要把解析/入库下沉到 Worker。
+   */
+  async listSourceFiles(cap = 50_000): Promise<Array<{ path: string; mtime: number; size: number }>> {
     if (!this.rootPath) throw new Error("工作区未打开");
     const out: Array<{ path: string; mtime: number; size: number }> = [];
     const walk = async (relPath: string): Promise<void> => {

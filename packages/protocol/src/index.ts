@@ -380,42 +380,8 @@ export interface GuanzhaoAPI {
   notes: NotesApi;
 }
 
-export const IPC = {
-  workspaceOpen: "workspace:open",
-  workspaceTree: "workspace:tree",
-  workspaceReadFile: "workspace:readFile",
-  outlineSymbols: "outline:symbols",
-  outlineSymbolAt: "outline:symbolAt",
-  chatAsk: "chat:ask",
-  chatSteer: "chat:steer",
-  chatAbort: "chat:abort",
-  chatListSessions: "chat:listSessions",
-  chatListMessages: "chat:listMessages",
-  chatReplay: "chat:replay",
-  chatSaveAssistant: "chat:saveAssistant",
-  chatEvent: "chat:event",
-  lspHover: "lsp:hover",
-  lspDefinition: "lsp:definition",
-  lspReferences: "lsp:references",
-  lspDiagnostics: "lsp:diagnostics",
-  lspAllDiagnostics: "lsp:allDiagnostics",
-  lspDiagnosticsEvent: "lsp:diagnosticsEvent",
-  indexStatus: "index:status",
-  indexProgress: "index:progress",
-  settingsLspStatus: "settings:lspStatus",
-  settingsInstallLsp: "settings:installLsp",
-  settingsPiStatus: "settings:piStatus",
-  settingsRebuildIndex: "settings:rebuildIndex",
-  settingsContextProviders: "settings:contextProviders",
-  settingsSetContextProvider: "settings:setContextProvider",
-  settingsEmbeddingConfig: "settings:embeddingConfig",
-  settingsSaveEmbeddingConfig: "settings:saveEmbeddingConfig",
-  settingsTestEmbedding: "settings:testEmbedding",
-  settingsRebuildEmbeddings: "settings:rebuildEmbeddings",
-  notesList: "notes:list",
-  notesGet: "notes:get",
-  notesCreate: "notes:create",
-  notesUpdate: "notes:update",
-  notesRemove: "notes:remove",
-  notesChanged: "notes:changed",
-} as const;
+/**
+ * channel 常量定义在 `./ipc`（零运行时依赖），供 sandbox preload 以
+ * `@guanzhao/protocol/ipc` 子路径引入，避免把 zod 带进 preload。
+ */
+export { IPC, type IpcChannel } from "./ipc";

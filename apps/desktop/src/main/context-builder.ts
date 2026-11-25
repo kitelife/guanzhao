@@ -19,8 +19,19 @@ import type { NotesStore } from "./notes-store";
 import type { PreferencesStore } from "./preferences";
 import type { WorkspaceService } from "./workspace";
 
-/** 回答空间预留后，上下文总预算（按模型窗口动态化的简化版） */
-const CONTEXT_BUDGET = 24_000;
+/** 未获知模型窗口时的保守默认预算（约 24k tokens） */
+const DEFAULT_CONTEXT_BUDGET = 24_000;
+const MIN_CONTEXT_BUDGET = 8_000;
+const MAX_CONTEXT_BUDGET = 120_000;
+
+/**
+ * 按模型上下文窗口推算上下文预算：预留一半空间给回答与工具结果。
+ * window 未知时退回默认值（设计 5.6：按模型窗口动态计算）。
+ */
+export function budgetForWindow(contextWindow: number | null | undefined): number {
+  if (!contextWindow || contextWindow <= 0) return DEFAULT_CONTEXT_BUDGET;
+  return Math.max(MIN_CONTEXT_BUDGET, Math.min(MAX_CONTEXT_BUDGET, Math.floor(contextWindow / 2)));
+}
 
 export interface BuiltContext {
   /** 完整 prompt（系统提示由 pi 提示模板承载，此处为用户消息体） */
@@ -65,7 +76,12 @@ export class ContextBuilder {
     return this.listProviders();
   }
 
-  async build(scope: AskScope, question: string): Promise<BuiltContext> {
+  async build(
+    scope: AskScope,
+    question: string,
+    opts: { budget?: number } = {},
+  ): Promise<BuiltContext> {
+    const budget = opts.budget ?? DEFAULT_CONTEXT_BUDGET;
     const ctx = this.createBuildContext(scope, question);
     const sections: ContextSection[] = [];
     for (const provider of this.providers) {
@@ -77,7 +93,7 @@ export class ContextBuilder {
       }
     }
     sections.sort((a, b) => b.priority - a.priority);
-    const parts = this.budgetSections(sections);
+    const parts = this.budgetSections(sections, budget);
     parts.push(`## 用户问题\n\n${question}`);
     const body = parts.join("\n\n");
     return {
@@ -125,18 +141,18 @@ export class ContextBuilder {
   }
 
   /** 按优先级保留，超预算时截断并显式标注 */
-  private budgetSections(sections: ContextSection[]): string[] {
+  private budgetSections(sections: ContextSection[], budget: number): string[] {
     const kept: string[] = [];
     let used = 0;
     for (let i = 0; i < sections.length; i++) {
       const text = renderSection(sections[i]);
       const cost = estimateTokens(text);
-      if (used + cost <= CONTEXT_BUDGET) {
+      if (used + cost <= budget) {
         kept.push(text);
         used += cost;
         continue;
       }
-      const remaining = CONTEXT_BUDGET - used;
+      const remaining = budget - used;
       if (remaining > 200) {
         const truncated = truncateLines(sections[i].content, remaining - 120);
         kept.push(

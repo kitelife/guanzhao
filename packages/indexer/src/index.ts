@@ -8,4 +8,13 @@ export {
   type SearchHit,
 } from "./index-service";
 export { buildRepoMap, type RepoMapOptions } from "./repo-map";
-export { searchHybrid, symbolsInFile, allTopSymbols, snippetOf, tokenizeQuery } from "./queries";
+export {
+  allTopSymbols,
+  cjkBigrams,
+  countChunksMatching,
+  searchHybrid,
+  segmentForFts,
+  snippetOf,
+  symbolsInFile,
+  tokenizeQuery,
+} from "./queries";

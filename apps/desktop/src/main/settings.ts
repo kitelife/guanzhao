@@ -8,7 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { LANGUAGES, type LanguageEntry } from "@guanzhao/lang-registry";
 
-const require = createRequire(import.meta.url);
+// 不能命名为 `require`：主进程产物是 ESM，Rolldown 会注入顶层 `const require`（CJS 互操作 shim），
+// 同名声明会导致启动时报 "Identifier 'require' has already been declared"。
+const nodeRequire = createRequire(import.meta.url);
 
 /** 各 server 的推荐安装命令（空 = 需手动安装，仅展示） */
 const INSTALL_COMMANDS: Record<string, string> = {
@@ -108,7 +110,7 @@ export function piStatus(): PiStatus {
   }
   let cliAvailable = false;
   try {
-    require.resolve("@earendil-works/pi-coding-agent/package.json");
+    nodeRequire.resolve("@earendil-works/pi-coding-agent/package.json");
     cliAvailable = true;
   } catch {
     /* 不应发生 */

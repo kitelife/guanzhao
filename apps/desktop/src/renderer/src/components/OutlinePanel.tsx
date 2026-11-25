@@ -13,12 +13,18 @@ const KIND_ICON: Record<string, string> = {
 };
 
 function SymbolRow({ sym, depth }: { sym: SymbolNode; depth: number }) {
+  const revealAt = useApp((s) => s.revealAt);
+  const currentDoc = useApp((s) => s.currentDoc);
   return (
     <div>
       <div
         className="outline-row"
         style={{ paddingLeft: 8 + depth * 12 }}
         title={sym.signature}
+        onClick={() => {
+          if (!currentDoc) return;
+          revealAt(currentDoc.path, sym.fullRange.start.line, sym.fullRange.end.line);
+        }}
       >
         <span className={`kind kind-${sym.kind}`}>{KIND_ICON[sym.kind] ?? "·"}</span>
         <span className="name">{sym.name}</span>

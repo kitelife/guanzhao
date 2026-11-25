@@ -36,6 +36,15 @@ describe("TreeSitterService", () => {
     expect(sym?.kind).toBe("function");
   });
 
+  it("语法文件缺失时降级返回 null（不抛错，索引可继续）", async () => {
+    // tree-sitter-wasms 0.1.13 未提供 markdown 语法；此前会抛
+    // "Cannot find module 'tree-sitter-wasms/package.json'" 并中断整个索引构建
+    await expect(TreeSitterService.parse("README.markdown", "# 标题", 1)).resolves.toBeNull();
+    // 同一进程内其它语言不受影响
+    const ok = await TreeSitterService.parse("b.ts", "function b() {}", 2);
+    expect(ok?.symbols.map((s) => s.name)).toContain("b");
+  });
+
   it("未知扩展名返回 null", async () => {
     const r = await TreeSitterService.parse("a.unknownext", "hello", 1);
     expect(r).toBeNull();

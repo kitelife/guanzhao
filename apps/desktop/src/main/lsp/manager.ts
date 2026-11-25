@@ -1,10 +1,20 @@
 /**
  * LspManager —— language server 生命周期与请求路由（设计文档 5.3）。
  * 任何失败都降级为 null/[]（tree-sitter 路径保底），绝不阻塞主流程。
+ *
+ * 生命周期：
+ * - 惰性启动（首次请求该语言）；
+ * - 空闲回收（默认 10 分钟无请求优雅关闭，`idleTimeoutMs=0` 关闭该行为）；
+ * - 崩溃/退出后按指数退避重建（最多连续 3 次，之后冷却 5 分钟再试）；
+ * - 切换项目时销毁会话，但**保留诊断订阅者**（IPC 只注册一次）。
  */
 import { languageByPath, type LanguageEntry } from "@guanzhao/lang-registry";
 import type { DiagnosticInfo, HoverInfo, LocationRef, Position, SymbolNode } from "@guanzhao/protocol";
 import { LspSession } from "./client";
+
+const DEFAULT_IDLE_TIMEOUT = 10 * 60 * 1000;
+const MAX_CONSECUTIVE_FAILURES = 3;
+const FAILURE_COOLDOWN = 5 * 60 * 1000;
 
 export interface LspManagerOptions {
   /** 项目根（绝对路径） */
@@ -19,18 +29,25 @@ interface SessionSlot {
   session: LspSession;
   entry: LanguageEntry;
   lastUsed: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
   starting?: Promise<LspSession | null>;
+}
+
+interface FailureState {
+  count: number;
+  nextAttemptAt: number;
 }
 
 export class LspManager {
   private slots = new Map<string, SessionSlot>();
+  private failures = new Map<string, FailureState>();
   private disposed = false;
   private diagnostics = new Map<string, DiagnosticInfo[]>();
   private diagListeners = new Set<(relPath: string) => void>();
 
   constructor(private opts: LspManagerOptions) {}
 
-  /** 诊断到达时通知（转发 IPC 用） */
+  /** 诊断到达时通知（转发 IPC 用）。订阅在 attachRoot 后仍然有效。 */
   onDiagnostics(cb: (relPath: string) => void): () => void {
     this.diagListeners.add(cb);
     return () => this.diagListeners.delete(cb);
@@ -44,12 +61,13 @@ export class LspManager {
     return [...this.diagnostics.values()].flat();
   }
 
-  /** 切换项目根（重新打开工作区时调用）：销毁既有会话 */
+  /** 切换项目根（重新打开工作区时调用）：销毁既有会话，保留订阅者 */
   async attachRoot(rootPath: string): Promise<void> {
     if (rootPath === this.opts.rootPath) return;
-    await this.dispose();
+    await this.disposeSessions();
     this.disposed = false;
     this.opts = { ...this.opts, rootPath };
+    this.failures.clear();
   }
 
   /** 惰性启动；不可用返回 null（调用方降级） */
@@ -61,11 +79,17 @@ export class LspManager {
     const existing = this.slots.get(entry.id);
     if (existing) {
       if (!existing.session.dead) {
-        existing.lastUsed = Date.now();
+        this.touch(existing);
         return existing.session;
       }
-      this.slots.delete(entry.id);
+      // 进程死亡：记录失败并清理槽位，交由退避策略决定是否重建
+      this.noteFailure(entry.id);
+      this.dropSlot(entry.id);
     }
+
+    // 退避窗口内不重试（连续失败达到上限后进入冷却）
+    const failure = this.failures.get(entry.id);
+    if (failure && Date.now() < failure.nextAttemptAt) return null;
 
     // 并发启动去重
     const inflight = this.slots.get(entry.id)?.starting;
@@ -83,16 +107,26 @@ export class LspManager {
       },
     });
 
-    const slot: SessionSlot = { session, entry, lastUsed: Date.now() };
+    const slot: SessionSlot = {
+      session,
+      entry,
+      lastUsed: Date.now(),
+      idleTimer: null,
+    };
     const starting = session
       .start()
       .then(() => {
         slot.starting = undefined;
+        this.failures.delete(entry.id);
+        this.touch(slot);
         return session;
       })
       .catch(() => {
-        // 启动失败：记录不可用，本次会话不再对该语言重试（M3 设置页可手动重试）
-        this.slots.delete(entry.id);
+        slot.starting = undefined;
+        this.noteFailure(entry.id);
+        this.dropSlot(entry.id);
+        // 释放可能已部分启动的进程，避免僵尸 server
+        void session.dispose();
         return null;
       });
     slot.starting = starting;
@@ -131,9 +165,52 @@ export class LspManager {
 
   async dispose(): Promise<void> {
     this.disposed = true;
-    await Promise.all([...this.slots.values()].map((s) => s.session.dispose()));
+    await this.disposeSessions();
+    this.diagListeners.clear();
+  }
+
+  private async disposeSessions(): Promise<void> {
+    const slots = [...this.slots.values()];
     this.slots.clear();
     this.diagnostics.clear();
-    this.diagListeners.clear();
+    await Promise.all(
+      slots.map((s) => {
+        if (s.idleTimer) clearTimeout(s.idleTimer);
+        return s.session.dispose();
+      }),
+    );
+  }
+
+  private touch(slot: SessionSlot): void {
+    slot.lastUsed = Date.now();
+    const idle = this.opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT;
+    if (slot.idleTimer) clearTimeout(slot.idleTimer);
+    if (idle <= 0) {
+      slot.idleTimer = null;
+      return;
+    }
+    slot.idleTimer = setTimeout(() => {
+      // 空闲回收：仅当没有并发启动在进行时
+      if (slot.starting || Date.now() - slot.lastUsed < idle) return;
+      this.dropSlot(slot.entry.id);
+      void slot.session.dispose();
+    }, idle);
+    slot.idleTimer.unref?.();
+  }
+
+  private dropSlot(languageId: string): void {
+    const slot = this.slots.get(languageId);
+    if (!slot) return;
+    if (slot.idleTimer) clearTimeout(slot.idleTimer);
+    this.slots.delete(languageId);
+  }
+
+  private noteFailure(languageId: string): void {
+    const prev = this.failures.get(languageId);
+    const count = (prev?.count ?? 0) + 1;
+    // 前几次短退避（1s/2s/4s），连续失败达到上限后进入 5 分钟冷却
+    const backoff =
+      count >= MAX_CONSECUTIVE_FAILURES ? FAILURE_COOLDOWN : 1_000 * 2 ** (count - 1);
+    this.failures.set(languageId, { count, nextAttemptAt: Date.now() + backoff });
   }
 }

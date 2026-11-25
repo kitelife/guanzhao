@@ -2,8 +2,17 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "types": ["node"],
-    "lib": ["ES2023"]
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "ES2023"
+    ]
   },
-  "include": ["src/main", "src/preload", "electron.vite.config.ts"]
+  "include": [
+    "src/main",
+    "src/preload",
+    "src/mcp-server",
+    "electron.vite.config.ts"
+  ]
 }

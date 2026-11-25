@@ -7,9 +7,13 @@ import react from "@vitejs/plugin-react";
  */
 const bundledWorkspaceDeps = [
   "@guanzhao/protocol",
+  "@guanzhao/protocol/ipc",
   "@guanzhao/shared",
   "@guanzhao/lang-registry",
   "@guanzhao/treesitter",
+  "@guanzhao/indexer",
+  "@guanzhao/indexer/db",
+  "@guanzhao/indexer/queries",
 ];
 
 export default defineConfig({
@@ -18,6 +22,16 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin({ exclude: bundledWorkspaceDeps })],
+    build: {
+      // sandbox: true 的 preload 必须是 CommonJS（Electron 不支持 ESM preload 与 sandbox 并存），
+      // 且只能依赖 electron 内置模块。产物固定为 index.cjs，主进程按此路径加载。
+      rollupOptions: {
+        output: {
+          format: "cjs",
+          entryFileNames: "[name].cjs",
+        },
+      },
+    },
   },
   renderer: {
     plugins: [react()],

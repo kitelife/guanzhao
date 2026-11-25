@@ -6,13 +6,16 @@
   "description": "代码辅助阅读工具 Electron 桌面应用",
   "main": "out/main/index.js",
   "scripts": {
-    "dev": "node scripts/build-mcp.mjs && electron-vite dev",
-    "build": "electron-vite build && node scripts/build-mcp.mjs",
+    "dev": "node scripts/ensure-electron.mjs && node scripts/build-mcp.mjs && electron-vite dev",
+    "build": "electron-vite build && node scripts/build-mcp.mjs && node scripts/verify-preload.mjs",
     "build:mcp": "node scripts/build-mcp.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "dist": "pnpm build && electron-builder --dir",
-    "dist:platform": "pnpm build && electron-builder"
+    "dist": "pnpm build && electron-builder --dir -c.electronDist=node_modules/electron/dist && node scripts/verify-package.mjs",
+    "dist:platform": "pnpm build && electron-builder -c.electronDist=node_modules/electron/dist && node scripts/verify-package.mjs",
+    "verify:preload": "node scripts/verify-preload.mjs",
+    "ensure:electron": "node scripts/ensure-electron.mjs",
+    "verify:package": "node scripts/verify-package.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.6.0",

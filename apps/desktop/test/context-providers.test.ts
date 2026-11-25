@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { IndexService } from "@guanzhao/indexer";
 import type { TextDocument } from "@guanzhao/protocol";
-import { ContextBuilder } from "../src/main/context-builder";
+import { ContextBuilder, budgetForWindow } from "../src/main/context-builder";
 import { NotesStore } from "../src/main/notes-store";
 import { PreferencesStore } from "../src/main/preferences";
 import type { WorkspaceService } from "../src/main/workspace";
@@ -153,5 +153,20 @@ describe("ContextBuilder / ContextProvider", () => {
     expect(built.tokenEstimate).toBeLessThanOrEqual(24_500);
     expect(built.message).toContain("超预算");
     expect(built.message).toContain("省略");
+  });
+
+  it("预算可按模型窗口动态下发（budgetForWindow）", async () => {
+    expect(budgetForWindow(null)).toBe(24_000);
+    expect(budgetForWindow(200_000)).toBe(100_000);
+    expect(budgetForWindow(8_000)).toBe(8_000);
+
+    const longLine = "const x = 1; // ".padEnd(200, "a");
+    const big = Array.from({ length: 3000 }, () => longLine).join("\n");
+    const builder = new ContextBuilder(fakeWorkspace(big), notes, prefs);
+    const built = await builder.build({ type: "file", path: "src/big.ts" }, "大文件？", {
+      budget: 4_000,
+    });
+    expect(built.message).toContain("超预算");
+    expect(built.tokenEstimate).toBeLessThanOrEqual(4_200);
   });
 });

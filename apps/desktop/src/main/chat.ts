@@ -11,7 +11,7 @@ import type {
   SessionReplay,
 } from "@guanzhao/protocol";
 import type { ChatStore, StoredMessage } from "./chat-store";
-import { ContextBuilder } from "./context-builder";
+import { ContextBuilder, budgetForWindow } from "./context-builder";
 import type { PiBridge } from "./pi-bridge";
 import { findSessionFile, replayFromIndex, replaySessionFile, type ParsedSession } from "./session-replay";
 
@@ -35,7 +35,11 @@ export class ChatService {
   async ask(req: AskRequest): Promise<AskResult> {
     const sessionId = req.sessionId ?? randomUUID();
     const knownPath = this.store.getPiSessionPath(sessionId);
-    const { message } = await this.contextBuilder.build(req.scope, req.question);
+    // 预算按当前模型上下文窗口动态计算（未知窗口时退回默认值）
+    const contextWindow = await this.piBridge.contextWindow();
+    const { message } = await this.contextBuilder.build(req.scope, req.question, {
+      budget: budgetForWindow(contextWindow),
+    });
     this.store.ensureSession(sessionId, this.workspaceId || "default", req.question);
     this.store.addMessage({
       id: `${sessionId}-u-${Date.now()}`,

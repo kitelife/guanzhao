@@ -3,6 +3,7 @@
  */
 import { BrowserWindow, ipcMain } from "electron";
 import {
+  AskRequestSchema,
   IPC,
   NoteCreateInputSchema,
   NoteUpdateInputSchema,
@@ -27,6 +28,7 @@ import type { WorkspaceService } from "./workspace";
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
     win.webContents.send(channel, ...args);
   }
 }
@@ -80,7 +82,7 @@ export function registerIpc(
     return TreeSitterService.symbolAtPosition(relPath, doc.text, version, position);
   });
 
-  ipcMain.handle(IPC.chatAsk, async (_e, req: AskRequest) => chat.ask(req));
+  ipcMain.handle(IPC.chatAsk, async (_e, req: AskRequest) => chat.ask(AskRequestSchema.parse(req)));
   ipcMain.handle(IPC.chatSteer, async (_e, sessionId: string, message: string) =>
     chat.steer(sessionId, message),
   );
@@ -126,11 +128,7 @@ export function registerIpc(
 
   ipcMain.handle(IPC.lspDiagnostics, async (_e, relPath: string) => lsp.getDiagnostics(relPath));
   ipcMain.handle(IPC.lspAllDiagnostics, async () => lsp.allDiagnostics());
-  lsp.onDiagnostics((relPath) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send(IPC.lspDiagnosticsEvent, relPath);
-    }
-  });
+  lsp.onDiagnostics((relPath) => broadcast(IPC.lspDiagnosticsEvent, relPath));
 
   ipcMain.handle(IPC.indexStatus, async () => {
     const index = indexing.index;
@@ -173,17 +171,9 @@ export function registerIpc(
   });
 
   ipcMain.handle(IPC.settingsRebuildIndex, async () => {
-    await indexing.rebuild((p) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send(IPC.indexProgress, p);
-      }
-    });
+    await indexing.rebuild((p) => broadcast(IPC.indexProgress, p));
   });
 
   // 流事件广播到所有窗口（M1 单窗口）
-  chat.onEvent((event) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send(IPC.chatEvent, event);
-    }
-  });
+  chat.onEvent((event) => broadcast(IPC.chatEvent, event));
 }

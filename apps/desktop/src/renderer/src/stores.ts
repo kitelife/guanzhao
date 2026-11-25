@@ -9,6 +9,7 @@ import type {
   DiagnosticInfo,
   FileNode,
   IndexProgressEvent,
+  LocationRef,
   NoteAnchor,
   Range,
   SymbolNode,
@@ -56,6 +57,9 @@ interface AppState {
   diagnosticsByPath: Record<string, DiagnosticInfo[]>;
   /** 引用跳转请求：打开文件后 reveal 并高亮 */
   revealRequest: { path: string; startLine: number; endLine: number } | null;
+  /** LSP 查找引用结果（右栏“引用”标签） */
+  references: LocationRef[] | null;
+  referencesFor: { path: string; line: number } | null;
   /** 当前对话所属会话（首问后由主进程返回，后续提问复用） */
   currentSessionId: string | null;
   notes: CodeNote[];
@@ -66,11 +70,16 @@ interface AppState {
   toggleDir: (relPath: string) => Promise<void>;
   openFile: (relPath: string) => Promise<void>;
   openFileAt: (relPath: string, startLine: number, endLine: number) => Promise<void>;
+  /** 若目标文件已打开则只做 reveal（避免重读文件、丢失滚动位置） */
+  revealAt: (relPath: string, startLine: number, endLine: number) => void;
   refreshSymbols: () => Promise<void>;
   setSelection: (range: Range | null) => void;
   setCursorLine: (line: number) => void;
   setPendingScope: (s: AppState["pendingScope"]) => void;
   ask: (question: string) => Promise<void>;
+  abort: () => Promise<void>;
+  findReferences: (relPath: string, position: { line: number; column: number }) => Promise<void>;
+  clearReferences: () => void;
   newConversation: () => void;
   /** 从历史回放恢复会话：后续提问复用该 pi 会话上下文 */
   resumeSession: (sessionId: string, messages: ChatMessage[]) => void;
@@ -163,6 +172,8 @@ export const useApp = create<AppState>((set, get) => ({
   indexDone: false,
   diagnosticsByPath: {},
   revealRequest: null,
+  references: null,
+  referencesFor: null,
   currentSessionId: null,
   notes: [],
   noteDraft: null,
@@ -205,14 +216,28 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   openFile: async (relPath: string) => {
-    const doc = await window.guanzhao.workspace.readFile(relPath);
-    set({ currentDoc: doc, selection: null, cursorLine: 0 });
-    await get().refreshSymbols();
+    try {
+      const doc = await window.guanzhao.workspace.readFile(relPath);
+      set({ currentDoc: doc, selection: null, cursorLine: 0, lastError: null });
+      await get().refreshSymbols();
+    } catch (err) {
+      // 引用可能是模型幻觉或文件已删除：给出可见提示，而不是未捕获的 rejection
+      set({ lastError: `无法打开 ${relPath}：${(err as Error).message}` });
+    }
   },
 
   openFileAt: async (relPath: string, startLine: number, endLine: number) => {
     await get().openFile(relPath);
+    if (get().currentDoc?.path !== relPath) return;
     set({ revealRequest: { path: relPath, startLine, endLine } });
+  },
+
+  revealAt: (relPath, startLine, endLine) => {
+    if (get().currentDoc?.path === relPath) {
+      set({ revealRequest: { path: relPath, startLine, endLine } });
+      return;
+    }
+    void get().openFileAt(relPath, startLine, endLine);
   },
 
   refreshSymbols: async () => {
@@ -274,12 +299,42 @@ export const useApp = create<AppState>((set, get) => ({
       const result = await window.guanzhao.chat.ask({ sessionId, scope, question });
       set({ currentSessionId: result.sessionId });
     } catch (err) {
-      set({
-        streaming: false,
-        lastError: (err as Error).message,
+      // 主进程已把错误事件推给渲染端时这里可能重复；只补空助手消息的兜底提示
+      set((s) => {
+        const next = [...s.messages];
+        const last = next[next.length - 1];
+        if (last?.role === "assistant" && !last.content.trim()) {
+          next[next.length - 1] = {
+            ...last,
+            content: `> ⚠️ ${(err as Error).message}`,
+            error: true,
+          };
+        }
+        return { messages: next, streaming: false, lastError: (err as Error).message };
       });
     }
   },
+
+  abort: async () => {
+    const sessionId = get().currentSessionId;
+    if (!sessionId) return;
+    try {
+      await window.guanzhao.chat.abort(sessionId);
+    } catch (err) {
+      set({ lastError: `中止失败：${(err as Error).message}` });
+    }
+  },
+
+  findReferences: async (relPath, position) => {
+    try {
+      const refs = await window.guanzhao.lsp.references(relPath, position);
+      set({ references: refs, referencesFor: { path: relPath, line: position.line } });
+    } catch (err) {
+      set({ references: [], lastError: `查找引用失败：${(err as Error).message}` });
+    }
+  },
+
+  clearReferences: () => set({ references: null, referencesFor: null }),
 
   newConversation: () => {
     if (get().streaming) return;
@@ -307,6 +362,7 @@ export const useApp = create<AppState>((set, get) => ({
       case "tool_end":
         break;
       case "settled":
+        if (e.aborted && !updated.content.trim()) updated.content = "（已中止）";
         set({ messages: [...clone.slice(0, -1), updated], streaming: false });
         if (updated.content.trim()) {
           void window.guanzhao.chat.saveAssistant(e.sessionId, updated.content);
@@ -323,7 +379,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   handleIndexProgress: (p) => {
     if (p.error) {
-      set({ indexProgress: p, lastError: `向量索引失败：${p.error}` });
+      // lexical / vector 阶段都可能失败，统一提示（不改变已就绪的 indexDone 状态）
+      set({ indexProgress: p, lastError: `索引失败：${p.error}` });
       return;
     }
     // indexDone 只表示词法索引就绪；向量阶段单独展示

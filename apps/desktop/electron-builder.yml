@@ -9,7 +9,17 @@ directories:
 files:
   - out/**/*
   - package.json
-# 生产依赖（pi-coding-agent / vscode-jsonrpc / web-tree-sitter / tree-sitter-wasms /
+  # 仅渲染进程使用、且已被 Vite 打进 out/renderer 的依赖，运行时不需要 node_modules 副本
+  - "!node_modules/monaco-editor/**"
+  - "!node_modules/react/**"
+  - "!node_modules/react-dom/**"
+  - "!node_modules/react-markdown/**"
+  - "!node_modules/zustand/**"
+  # 文档/类型声明对运行无用（体积不小）
+  - "!node_modules/**/*.d.ts"
+  - "!node_modules/**/*.map"
+  - "!node_modules/**/{README,CHANGELOG,readme,changelog}*"
+# 其余生产依赖（pi-coding-agent / vscode-jsonrpc / web-tree-sitter / tree-sitter-wasms /
 # @modelcontextprotocol/sdk / zod / ignore）由 electron-builder 自动收集
 
 asar: true
@@ -20,10 +30,23 @@ publish: null
 
 mac:
   category: public.app-category.developer-tools
+  icon: build/icon.icns
   target:
     - dmg
-  # 签名/公证：配置 APPLE_ID 等环境变量后自动启用；未配置时构建未签名包
+  # 未配置证书时构建未签名包；生产分发请去掉 identity: null 并配置签名/公证（见 README）
   identity: null
+
+dmg:
+  title: 观照 · 代码辅助阅读
+  # 拖拽安装：App 与 Applications 快捷方式
+  contents:
+    - x: 140
+      y: 200
+      type: file
+    - x: 400
+      y: 200
+      type: link
+      path: /Applications
 
 win:
   target:
