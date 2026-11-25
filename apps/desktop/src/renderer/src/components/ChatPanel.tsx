@@ -93,6 +93,7 @@ export function ChatPanel() {
   const streaming = useApp((s) => s.streaming);
   const ask = useApp((s) => s.ask);
   const newConversation = useApp((s) => s.newConversation);
+  const resumeSession = useApp((s) => s.resumeSession);
   const beginNoteFromAnswer = useApp((s) => s.beginNoteFromAnswer);
   const pendingScope = useApp((s) => s.pendingScope);
   const setPendingScope = useApp((s) => s.setPendingScope);
@@ -180,6 +181,24 @@ export function ChatPanel() {
               <span className="hint">
                 {viewing.replay.usage.total} tokens · ${viewing.replay.usage.cost.toFixed(4)}
               </span>
+            )}
+            {!viewing.replay.fromIndex && (
+              <button
+                className="ghost"
+                title="恢复该会话的 pi 上下文并继续提问"
+                onClick={() => {
+                  const live = viewing.replay.messages.flatMap((m) =>
+                    (m.role === "user" || m.role === "assistant") && m.content.trim()
+                      ? [{ role: m.role as "user" | "assistant", content: m.content }]
+                      : [],
+                  );
+                  resumeSession(viewing.session.id, live);
+                  setViewing(null);
+                  setHistoryOpen(false);
+                }}
+              >
+                继续此会话
+              </button>
             )}
             <button className="ghost" onClick={() => setViewing(null)}>
               返回当前对话

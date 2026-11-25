@@ -90,7 +90,8 @@ pi  # 在任意目录运行 /login 连接订阅或 API key
   `ContextProvider` 并注册。
 - **pi 会话隔离与完整回放**：每次新对话通过 `newSession` 获得干净上下文（多轮自动复用，
   历史会话按路径 `switchSession`）；记录 pi JSONL 路径，历史面板解析 JSONL 完整回放
-  （文本/思考/工具调用与结果/压缩摘要 + token 用量），文件缺失时回退索引快照。
+  （文本/思考/工具调用与结果/压缩摘要 + token 用量），文件缺失时回退索引快照；
+  历史会话可「继续此会话」恢复 pi 上下文后接着提问。
 - **向量检索增强（可选）**：设置页启用 OpenAI 兼容 `/embeddings`（默认本地 Ollama
   `http://localhost:11434/v1` + `nomic-embed-text`）；chunk 向量以 Float32 BLOB 存 SQLite，
   内存余弦召回与词法结果 RRF 融合；模型变更自动增量重算，端点不可用时静默降级词法检索。

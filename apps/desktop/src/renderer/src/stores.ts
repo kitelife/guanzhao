@@ -72,6 +72,8 @@ interface AppState {
   setPendingScope: (s: AppState["pendingScope"]) => void;
   ask: (question: string) => Promise<void>;
   newConversation: () => void;
+  /** 从历史回放恢复会话：后续提问复用该 pi 会话上下文 */
+  resumeSession: (sessionId: string, messages: ChatMessage[]) => void;
   handleStreamEvent: (e: ChatStreamEvent) => void;
   handleIndexProgress: (p: IndexProgressEvent) => void;
   handleDiagnosticsEvent: (path: string) => void;
@@ -282,6 +284,11 @@ export const useApp = create<AppState>((set, get) => ({
   newConversation: () => {
     if (get().streaming) return;
     set({ messages: [], currentSessionId: null });
+  },
+
+  resumeSession: (sessionId, messages) => {
+    if (get().streaming) return;
+    set({ currentSessionId: sessionId, messages, lastError: null });
   },
 
   handleStreamEvent: (e) => {
