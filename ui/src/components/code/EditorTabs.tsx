@@ -1,7 +1,9 @@
 /**
  * Editor tabs: one tab per open document, kept in the order the user first opened them.
- * Tabs wrap onto multiple rows instead of scrolling horizontally.
+ * The strip stays on a single compact row and scrolls horizontally, so opening many files
+ * never eats editor height (the active tab is scrolled into view automatically).
  */
+import { useEffect, useRef } from "react";
 import { useApp } from "../../stores/app";
 
 function baseName(path: string): string {
@@ -14,10 +16,31 @@ export function EditorTabs() {
   const activePath = useApp((s) => s.currentDoc?.path ?? null);
   const openFile = useApp((s) => s.openFile);
   const closeDoc = useApp((s) => s.closeDoc);
+  const tabLayout = useApp((s) => s.tabLayout);
+  const stripRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (tabLayout !== "single") return;
+    const active = stripRef.current?.querySelector<HTMLElement>(".editor-tab.active");
+    active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activePath, tabLayout]);
+
   if (openDocs.length === 0) return null;
 
   return (
-    <div className="editor-tabs" role="tablist" aria-label="已打开的文件">
+    <div
+      className={tabLayout === "wrap" ? "editor-tabs wrap" : "editor-tabs"}
+      role="tablist"
+      aria-label="已打开的文件"
+      ref={stripRef}
+      onWheel={(event) => {
+        if (tabLayout !== "single") return;
+        const strip = event.currentTarget;
+        if (strip.scrollWidth <= strip.clientWidth) return;
+        if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+        strip.scrollLeft += event.deltaY;
+      }}
+    >
       {openDocs.map((doc) => {
         const name = baseName(doc.path);
         const active = doc.path === activePath;

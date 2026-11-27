@@ -6,6 +6,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useApp } from "../../stores/app";
 import { Field, SectionHead } from "./primitives";
 import { EmbeddingSection, type EmbeddingDraft } from "./EmbeddingSection";
+import { ShortcutSettings } from "./ShortcutSettings";
 import {
   defaultFontSize,
   defaultFontStack,
@@ -32,10 +33,18 @@ interface ProviderDraft {
   contextWindow: number;
 }
 
-type SectionID = "appearance" | "lsp" | "model" | "providers" | "embedding" | "diagnostics";
+type SectionID =
+  | "appearance"
+  | "shortcuts"
+  | "lsp"
+  | "model"
+  | "providers"
+  | "embedding"
+  | "diagnostics";
 
 const SECTIONS: { id: SectionID; label: string }[] = [
   { id: "appearance", label: "外观与字体" },
+  { id: "shortcuts", label: "快捷键" },
   { id: "lsp", label: "语言服务" },
   { id: "model", label: "模型与对话" },
   { id: "providers", label: "上下文提供者" },
@@ -171,6 +180,8 @@ export function SettingsPane({
 }) {
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
+  const tabLayout = useApp((s) => s.tabLayout);
+  const setTabLayout = useApp((s) => s.setTabLayout);
   const fonts = useApp((s) => s.fonts);
   const saveFonts = useApp((s) => s.saveFonts);
   const monacoStatus = useApp((s) => s.monacoStatus);
@@ -573,6 +584,30 @@ export function SettingsPane({
                     </div>
                   </Field>
 
+                  <Field
+                    label="标签栏布局"
+                    help="打开文件较多时：单行滚动最省编辑器高度；多行换行可同时看到更多标签"
+                  >
+                    <div className="segmented" role="group" aria-label="标签栏布局">
+                      <button
+                        type="button"
+                        className={tabLayout === "single" ? "active" : undefined}
+                        aria-pressed={tabLayout === "single"}
+                        onClick={() => setTabLayout("single")}
+                      >
+                        单行滚动
+                      </button>
+                      <button
+                        type="button"
+                        className={tabLayout === "wrap" ? "active" : undefined}
+                        aria-pressed={tabLayout === "wrap"}
+                        onClick={() => setTabLayout("wrap")}
+                      >
+                        多行换行
+                      </button>
+                    </div>
+                  </Field>
+
                   <div className="font-groups">
                     {(["sidebar", "editor", "chat"] as FontRegion[]).map((region) => (
                       <FontGroupCard
@@ -611,6 +646,8 @@ export function SettingsPane({
                   {fontMsg && <p className="settings-message">{fontMsg}</p>}
                 </section>
               )}
+
+              {section === "shortcuts" && <ShortcutSettings />}
 
               {section === "lsp" && (
                 <section className="settings-section">

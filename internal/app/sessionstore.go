@@ -140,6 +140,28 @@ func (s *chatStore) addMessage(message chatMessage) {
 	s.saveLocked()
 }
 
+// deleteSession removes a session and its message index (the JSONL transcript is removed
+// separately by sessionLog).
+func (s *chatStore) deleteSession(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sessions := s.data.Sessions[:0]
+	for _, session := range s.data.Sessions {
+		if session.ID != sessionID {
+			sessions = append(sessions, session)
+		}
+	}
+	s.data.Sessions = sessions
+	messages := s.data.Messages[:0]
+	for _, message := range s.data.Messages {
+		if message.SessionID != sessionID {
+			messages = append(messages, message)
+		}
+	}
+	s.data.Messages = messages
+	s.saveLocked()
+}
+
 func (s *chatStore) listMessages(sessionID string) []chatMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()

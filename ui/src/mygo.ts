@@ -399,6 +399,9 @@ export const Chat = {
   ask(req: AskRequest): Promise<AskResult> {
     return call("Chat.Ask", req);
   },
+  deleteSession(sessionID: string): Promise<void> {
+    return call("Chat.DeleteSession", sessionID);
+  },
   listMessages(sessionID: string): Promise<StoredMessage[]> {
     return call("Chat.ListMessages", sessionID);
   },

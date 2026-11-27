@@ -482,6 +482,8 @@ export interface ChatApi {
   steer(sessionId: string, message: string): Promise<"queued" | "handled">;
   abort(sessionId: string): Promise<void>;
   listSessions(): Promise<SessionMeta[]>;
+  /** Delete a session and its transcript from the current project. */
+  deleteSession(sessionId: string): Promise<void>;
   listMessages(sessionId: string): Promise<StoredMessage[]>;
   /** Full pi JSONL replay (including tool calls/thinking/compaction summary) */
   replay(sessionId: string): Promise<SessionReplay>;

@@ -64,6 +64,20 @@ func (l *sessionLog) append(sessionID string, entry sessionEntry) error {
 	return err
 }
 
+// remove deletes a session transcript; a missing file is treated as already deleted.
+func (l *sessionLog) remove(sessionID string) error {
+	if l.dir == "" {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	err := os.Remove(l.path(sessionID))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 func (l *sessionLog) read(sessionID string) []sessionEntry {
 	if l.dir == "" {
 		return nil

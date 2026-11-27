@@ -41,6 +41,7 @@ const api: GuanzhaoAPI = {
     steer: async (sessionId, message) => (await Chat.steer(sessionId, message)) as "queued" | "handled",
     abort: (sessionId) => Chat.abort(sessionId),
     listSessions: () => Chat.listSessions(),
+    deleteSession: (sessionId) => Chat.deleteSession(sessionId),
     listMessages: (sessionId) => Chat.listMessages(sessionId),
     replay: (sessionId) =>
       Chat.replay(sessionId) as unknown as Promise<import("@guanzhao/protocol").SessionReplay>,

@@ -123,11 +123,14 @@ export function ChatMessageView({
   message,
   streaming,
   onSaveNote,
+  onFollowUp,
 }: {
   message: ChatMessage;
   /** True only for the last assistant message while it is generating */
   streaming: boolean;
   onSaveNote?: () => void;
+  /** Focus the composer to ask a follow-up about this answer (same session context) */
+  onFollowUp?: () => void;
 }) {
   const now = useNow(streaming);
   const [copied, setCopied] = useState(false);
@@ -217,6 +220,11 @@ export function ChatMessageView({
             </div>
             {!streaming && message.content.trim() && (
               <div className="msg-actions">
+                {onFollowUp && (
+                  <button className="msg-action" onClick={onFollowUp}>
+                    追问
+                  </button>
+                )}
                 <button className="msg-action" onClick={() => void copy()}>
                   {copied ? "已复制" : "复制"}
                 </button>

@@ -10,17 +10,49 @@
  * - User/AI messages use different bubbles and hierarchy, and answers offer follow-up
  *   actions such as copy and save-to-note.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReplayMessage, SessionMeta, SessionReplay } from "@guanzhao/protocol";
 import { renderWithRefs } from "../../markdown/render";
 import { useApp } from "../../stores/app";
 import { ChatMessageView } from "./ChatMessageView";
+import { describeAutoScope } from "../../lib/ask-scope";
 
 const SUGGESTIONS = [
   "这段代码做了什么？",
   "有哪些潜在的 bug 或边界问题？",
   "解释这里的关键设计取舍",
 ];
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Minute-level display; keeps the full timestamp in the row's tooltip. */
+function excerpt(text: string, max = 90): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
+}
+
+function baseName(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? path : path.slice(slash + 1);
+}
+
+function formatSessionTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return `今天 ${time}`;
+  const day = `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  return date.getFullYear() === now.getFullYear()
+    ? `${day} ${time}`
+    : `${date.getFullYear()}-${day} ${time}`;
+}
 
 function ReplayMessageView({ m }: { m: ReplayMessage }) {
   if (m.role === "toolResult") {
@@ -81,16 +113,32 @@ export function ChatPanel() {
   const beginNoteFromAnswer = useApp((s) => s.beginNoteFromAnswer);
   const pendingScope = useApp((s) => s.pendingScope);
   const setPendingScope = useApp((s) => s.setPendingScope);
+  const currentDoc = useApp((s) => s.currentDoc);
+  const selection = useApp((s) => s.selection);
   const [input, setInput] = useState("");
   const composing = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<SessionMeta[]>([]);
   const [viewing, setViewing] = useState<{ session: SessionMeta; replay: SessionReplay } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [followUp, setFollowUp] = useState<{ index: number; content: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const selectedScope = useMemo(
+    () => (selection ? describeAutoScope(currentDoc, selection, 0, []) : null),
+    [currentDoc, selection],
+  );
+  const inputPlaceholder =
+    pendingScope === "file"
+      ? "针对当前文件提问…"
+      : pendingScope === "project"
+        ? "针对整个项目提问…"
+        : selectedScope
+          ? `针对已选代码（${baseName(selectedScope.path)}:L${selectedScope.startLine + 1}-L${selectedScope.endLine + 1}）提问…`
+          : "针对代码提问…";
 
   const scrollToBottom = (smooth = false) => {
     const el = scrollRef.current;
@@ -104,6 +152,10 @@ export function ChatPanel() {
     const id = requestAnimationFrame(() => scrollToBottom());
     return () => cancelAnimationFrame(id);
   }, [messages, streaming]);
+
+  useEffect(() => {
+    if (messages.length === 0) setFollowUp(null);
+  }, [messages.length]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -141,14 +193,40 @@ export function ChatPanel() {
     }
   };
 
+  const deleteSession = async (session: SessionMeta) => {
+    try {
+      await window.guanzhao.chat.deleteSession(session.id);
+      setHistory((previous) => previous.filter((item) => item.id !== session.id));
+      setPendingDelete(null);
+      if (viewing?.session.id === session.id) setViewing(null);
+      const state = useApp.getState();
+      if (state.currentSessionId === session.id) {
+        useApp.setState({ messages: [], currentSessionId: null, streaming: false });
+      }
+    } catch (err) {
+      useApp.getState().reportNotice(`删除会话失败：${(err as Error).message}`);
+      setPendingDelete(null);
+    }
+  };
+
   const submit = () => {
-    const q = input.trim();
-    if (!q || streaming) return;
+    const typed = input.trim();
+    if (!typed || streaming) return;
+    const question =
+      followUp && followUp.content.trim()
+        ? `针对你上面的回答（「${excerpt(followUp.content)}」），${typed}`
+        : typed;
     setInput("");
+    setFollowUp(null);
     pinnedRef.current = true;
     setShowJump(false);
-    void ask(q);
+    void ask(question);
     requestAnimationFrame(() => scrollToBottom(true));
+  };
+
+  const startFollowUp = (index: number, content: string) => {
+    setFollowUp({ index, content });
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const useSuggestion = (text: string) => {
@@ -160,17 +238,15 @@ export function ChatPanel() {
     <div className="panel chat-panel">
       <div className="panel-title">
         提问
-        <select
-          className="scope-select"
-          value={pendingScope}
-          onChange={(e) => setPendingScope(e.target.value as "auto" | "file" | "project")}
-          title="提问作用域"
+        <button
+          className="ghost"
+          onClick={() => {
+            setFollowUp(null);
+            newConversation();
+          }}
+          disabled={streaming}
+          title="清空当前对话上下文"
         >
-          <option value="auto">自动（选区/函数）</option>
-          <option value="file">当前文件</option>
-          <option value="project">整个项目</option>
-        </select>
-        <button className="ghost" onClick={newConversation} disabled={streaming} title="清空当前对话上下文">
           新对话
         </button>
         <button className="ghost" onClick={() => void openHistory()} title="历史会话">
@@ -183,9 +259,57 @@ export function ChatPanel() {
             <div className="hint padded">暂无历史会话</div>
           ) : (
             history.map((s) => (
-              <div key={s.id} className="history-row" onClick={() => void openSession(s)}>
+              <div
+                key={s.id}
+                className={pendingDelete === s.id ? "history-row confirming" : "history-row"}
+                onClick={() => void openSession(s)}
+              >
                 <span className="history-title">{s.title}</span>
-                <span className="line-no">{new Date(s.createdAt).toLocaleDateString()}</span>
+                <span
+                  className="history-time"
+                  title={new Date(s.createdAt).toLocaleString()}
+                >
+                  {formatSessionTime(s.createdAt)}
+                </span>
+                {pendingDelete === s.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="history-confirm"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void deleteSession(s);
+                      }}
+                    >
+                      删除
+                    </button>
+                    <button
+                      type="button"
+                      className="history-cancel"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPendingDelete(null);
+                      }}
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="history-delete"
+                    title="删除该会话"
+                    aria-label={`删除会话「${s.title}」`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setPendingDelete(s.id);
+                    }}
+                  >
+                    <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+                      <path d="M3 4.2h8M5.6 4.2V3h2.8v1.2M4.2 4.2l.5 6.3h4.6l.5-6.3" />
+                    </svg>
+                  </button>
+                )}
               </div>
             ))
           )}
@@ -212,6 +336,7 @@ export function ChatPanel() {
                       : [],
                   );
                   resumeSession(viewing.session.id, live);
+                  setFollowUp(null);
                   setViewing(null);
                   setHistoryOpen(false);
                 }}
@@ -257,6 +382,11 @@ export function ChatPanel() {
                 ? () => beginNoteFromAnswer(i)
                 : undefined
             }
+            onFollowUp={
+              m.role === "assistant" && m.content.trim() && !streaming
+                ? () => startFollowUp(i, m.content)
+                : undefined
+            }
           />
         ))}
       </div>
@@ -274,10 +404,35 @@ export function ChatPanel() {
       )}
       <div className="chat-composer">
         <div className="composer-box">
+          {followUp && (
+            <div className="composer-context">
+              <span className="composer-context-label">追问这条回答</span>
+              <span className="composer-context-quote">{excerpt(followUp.content)}</span>
+              <button
+                type="button"
+                className="composer-context-close"
+                title="取消追问"
+                aria-label="取消追问"
+                onClick={() => setFollowUp(null)}
+              >
+                ×
+              </button>
+            </div>
+          )}
+          {pendingScope === "auto" && selectedScope && (
+            <div className="composer-auto-scope" role="status">
+              <span className="composer-auto-label">
+                {`已选 ${baseName(selectedScope.path)}:L${selectedScope.startLine + 1}-L${selectedScope.endLine + 1}`}
+              </span>
+              {selectedScope.selectedText && (
+                <code className="composer-auto-snippet">{excerpt(selectedScope.selectedText, 70)}</code>
+              )}
+            </div>
+          )}
           <textarea
             ref={inputRef}
             rows={2}
-            placeholder="针对代码提问…"
+            placeholder={inputPlaceholder}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onCompositionStart={() => {
@@ -296,6 +451,17 @@ export function ChatPanel() {
             }}
           />
           <div className="composer-bar">
+            <select
+              className="scope-select composer-scope"
+              value={pendingScope}
+              onChange={(e) => setPendingScope(e.target.value as "auto" | "file" | "project")}
+              title="提问作用域"
+              aria-label="提问作用域"
+            >
+              <option value="auto">自动（选区/函数）</option>
+              <option value="file">当前文件</option>
+              <option value="project">整个项目</option>
+            </select>
             <span className="composer-hint">
               {streaming ? "回答生成中，可随时停止" : "Enter 发送 · Shift+Enter 换行"}
             </span>

@@ -50,6 +50,9 @@ func (a chatAPI) Steer(ctx context.Context, sessionID, message string) (string, 
 func (a chatAPI) Abort(ctx context.Context, sessionID string) error {
 	return a.app.chat.Abort(ctx, sessionID)
 }
+func (a chatAPI) DeleteSession(sessionID string) error {
+	return a.app.chat.DeleteSession(sessionID)
+}
 func (a chatAPI) ListSessions() []SessionMeta { return a.app.chat.ListSessions() }
 func (a chatAPI) ListMessages(sessionID string) []StoredMessage {
 	return a.app.chat.ListMessages(sessionID)

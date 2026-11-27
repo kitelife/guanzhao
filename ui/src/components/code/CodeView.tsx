@@ -17,8 +17,10 @@ import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 import { languageByPath, LANGUAGES } from "@guanzhao/lang-registry";
 import type { TextDocument } from "@guanzhao/protocol";
 import { editorFontSize, editorFontStack } from "../../lib/fonts";
+import { isCancellationReason } from "../../lib/errors";
 import { useApp } from "../../stores/app";
 import { EditorTabs } from "./EditorTabs";
+import { FileBreadcrumb } from "./FileBreadcrumb";
 
 /** Relative path (model.uri adds a leading slash) */
 function relPathOf(model: monaco.editor.ITextModel): string {
@@ -48,22 +50,27 @@ function registerLspProviders(): void {
   for (const monacoId of monacoIds) {
     monaco.languages.registerHoverProvider(monacoId, {
       provideHover: async (model, position) => {
-        const h = await window.guanzhao.lsp.hover(relPathOf(model), {
-          line: position.lineNumber - 1,
-          column: position.column - 1,
-        });
-        if (!h || !h.contents.trim()) return null;
-        return {
-          contents: [{ value: h.contents }],
-          range: h.range
-            ? new monaco.Range(
-                h.range.start.line + 1,
-                h.range.start.column + 1,
-                h.range.end.line + 1,
-                h.range.end.column + 1,
-              )
-            : undefined,
-        };
+        try {
+          const h = await window.guanzhao.lsp.hover(relPathOf(model), {
+            line: position.lineNumber - 1,
+            column: position.column - 1,
+          });
+          if (!h || !h.contents.trim()) return null;
+          return {
+            contents: [{ value: h.contents }],
+            range: h.range
+              ? new monaco.Range(
+                  h.range.start.line + 1,
+                  h.range.start.column + 1,
+                  h.range.end.line + 1,
+                  h.range.end.column + 1,
+                )
+              : undefined,
+          };
+        } catch {
+          // Hover is best-effort; cancelled/failed LSP requests must not surface as errors.
+          return null;
+        }
       },
     });
   }
@@ -244,13 +251,19 @@ export function CodeView() {
 
     // Cmd/Ctrl+Click → go to definition (via the app's own open flow, cross-file aware)
     const gotoDefinition = async (model: monaco.editor.ITextModel, line: number, column: number) => {
-      const defs = await window.guanzhao.lsp.definition(relPathOf(model), {
-        line: line - 1,
-        column: column - 1,
-      });
-      const def = defs[0];
-      if (!def) return;
-      await useApp.getState().openFileAt(def.path, def.range.start.line, def.range.end.line);
+      try {
+        const defs = await window.guanzhao.lsp.definition(relPathOf(model), {
+          line: line - 1,
+          column: column - 1,
+        });
+        const def = defs[0];
+        if (!def) return;
+        await useApp.getState().openFileAt(def.path, def.range.start.line, def.range.end.line);
+      } catch (err) {
+        if (!isCancellationReason(err)) {
+          useApp.getState().reportNotice(`转到定义失败：${(err as Error).message}`);
+        }
+      }
     };
     const mouseSub = ed.onMouseDown((e) => {
       if (!(e.event.metaKey || e.event.ctrlKey)) return;
@@ -451,7 +464,7 @@ export function CodeView() {
       <EditorTabs />
       {currentDoc && (
         <div className="codeview-header">
-          <span className="path">{currentDoc.path}</span>
+          <FileBreadcrumb path={currentDoc.path} />
           {currentDoc.truncated && <span className="badge">文件过大，已截断显示</span>}
           <span className="spacer" />
           {fileNotes.length > 0 && (

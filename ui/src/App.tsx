@@ -8,8 +8,12 @@ import { ChatColumn } from "./components/chat/ChatColumn";
 import { CodeView } from "./components/code/CodeView";
 import { NoteEditor } from "./components/notes/NoteEditor";
 import { RightPanel } from "./components/layout/RightPanel";
+import { NoticeBell, NoticeToasts } from "./components/layout/NoticeCenter";
+import { ProjectTabs } from "./components/layout/ProjectTabs";
 import { SettingsPane } from "./components/settings/SettingsPane";
 import { appEvents } from "./api/bridge";
+import { isCancellationReason, isCancellationText } from "./lib/errors";
+import { matchesShortcut } from "./lib/shortcuts";
 import { useApp } from "./stores/app";
 
 const CHAT_WIDTH_KEY = "guanzhao.chatWidthPct";
@@ -41,7 +45,6 @@ export default function App() {
   const refreshNotes = useApp((s) => s.refreshNotes);
   const indexProgress = useApp((s) => s.indexProgress);
   const indexDone = useApp((s) => s.indexDone);
-  const lastError = useApp((s) => s.lastError);
   const syncTheme = useApp((s) => s.syncTheme);
   const syncFonts = useApp((s) => s.syncFonts);
   const restoreReading = useApp((s) => s.restoreReading);
@@ -50,6 +53,33 @@ export default function App() {
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [chatWidthPct, setChatWidthPct] = useState(initialChatWidthPct);
   const layoutRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const state = useApp.getState();
+      const { shortcuts } = state;
+      if (matchesShortcut(event, shortcuts.openSettings)) {
+        event.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
+      if (matchesShortcut(event, shortcuts.closeAllTabs)) {
+        if (state.openDocs.length === 0) return;
+        event.preventDefault();
+        void state.closeAllDocs();
+        return;
+      }
+      if (matchesShortcut(event, shortcuts.closeTab)) {
+        const path = state.currentDoc?.path;
+        if (!path) return;
+        event.preventDefault();
+        void state.closeDoc(path);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     void syncTheme();
@@ -101,16 +131,25 @@ export default function App() {
     window.addEventListener("pointercancel", finish);
   };
 
-  // Capture render-time errors and surface them (for debugging WebView/Monaco compatibility)
+  // Capture render-time errors and surface them. Cancellation is normal control flow
+  // (Monaco cancels pending work when switching models, requests go stale, etc.) and
+  // must not be reported as an app failure.
   useEffect(() => {
+    const report = useApp.getState().reportNotice;
     const onError = (event: ErrorEvent) => {
-      useApp.setState({ lastError: `渲染错误：${event.message}` });
+      if (isCancellationText(event.message)) {
+        event.preventDefault();
+        return;
+      }
+      report(`渲染错误：${event.message}`);
     };
     const onRejection = (event: PromiseRejectionEvent) => {
+      if (isCancellationReason(event.reason)) {
+        event.preventDefault();
+        return;
+      }
       const reason = event.reason;
-      useApp.setState({
-        lastError: `未处理的异步错误：${reason instanceof Error ? reason.message : String(reason)}`,
-      });
+      report(`未处理的异步错误：${reason instanceof Error ? reason.message : String(reason)}`);
     };
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
@@ -156,17 +195,13 @@ export default function App() {
       <header className="topbar">
         <span className="brand">观照</span>
         <span className="subtitle">代码辅助阅读</span>
-        <span className="spacer" />
+        <ProjectTabs />
         {rootPath && (
           <span className="index-status" title={indexTitle}>
             {indexLabel}
           </span>
         )}
-        {rootPath && (
-          <span className="root-path" title={rootPath}>
-            {rootPath}
-          </span>
-        )}
+        <NoticeBell />
         <button
           ref={settingsButtonRef}
           className="ghost icon-button"
@@ -183,7 +218,6 @@ export default function App() {
       {settingsOpen && (
         <SettingsPane onClose={() => setSettingsOpen(false)} returnFocus={settingsButtonRef} />
       )}
-      {lastError && <div className="error-bar">⚠️ {lastError}</div>}
       <div className="layout" ref={layoutRef}>
         <aside className="sidebar">
           <RightPanel />
@@ -204,6 +238,7 @@ export default function App() {
         </aside>
       </div>
       <NoteEditor />
+      <NoticeToasts />
     </div>
   );
 }

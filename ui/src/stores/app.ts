@@ -4,6 +4,18 @@
 import { create } from "zustand";
 import { applyTheme, cachedTheme, normalizeTheme, type Theme } from "../lib/theme";
 import { applyFonts, cachedFonts, normalizeFonts, type FontSettings } from "../lib/fonts";
+import { isCancellationReason } from "../lib/errors";
+import { cachedTabLayout, saveTabLayout, type TabLayout } from "../lib/tab-layout";
+import { cachedProjects, saveProjects, type ProjectTab } from "../lib/projects";
+import { findEnclosingSymbol } from "../lib/ask-scope";
+import {
+  cachedShortcuts,
+  defaultShortcuts,
+  saveShortcuts,
+  type ShortcutAction,
+  type ShortcutBinding,
+  type ShortcutMap,
+} from "../lib/shortcuts";
 import type {
   AskScope,
   ChatStreamEvent,
@@ -63,6 +75,18 @@ function blockSeparator(previousKind: string | undefined, existing: string, delt
   return existing.endsWith("\n") ? "\n" : "\n\n";
 }
 
+export type NoticeLevel = "error" | "warn" | "info";
+
+/** A user-visible exception/notification. Kept in a bounded list for the title-bar center. */
+export interface AppNotice {
+  id: number;
+  level: NoticeLevel;
+  message: string;
+  at: number;
+  /** Times the same message was reported (repeats collapse into one row) */
+  count: number;
+}
+
 export interface NoteDraft {
   mode: "create" | "edit";
   id?: string;
@@ -103,7 +127,6 @@ interface AppState {
   messages: ChatMessage[];
   streaming: boolean;
   pendingScope: "auto" | "file" | "project";
-  lastError: string | null;
   indexProgress: IndexProgressEvent | null;
   indexDone: boolean;
   diagnosticsByPath: Record<string, DiagnosticInfo[]>;
@@ -119,14 +142,32 @@ interface AppState {
   noteDraft: NoteDraft | null;
   theme: Theme;
   fonts: FontSettings;
+  /** Editor tab strip: one scrolling row or wrapped rows (both compact). */
+  tabLayout: TabLayout;
+  setTabLayout: (layout: TabLayout) => void;
+  /** App-level keyboard shortcuts (user configurable). */
+  shortcuts: ShortcutMap;
+  setShortcut: (action: ShortcutAction, value: ShortcutBinding) => void;
+  resetShortcuts: () => void;
   /** Monaco render status (for settings diagnostics): "" | "ok" | "failed: …" */
   monacoStatus: string;
+  /** Recent exceptions/notifications surfaced in the title bar (newest first). */
+  notices: AppNotice[];
+  reportNotice: (message: string, level?: NoticeLevel) => void;
+  dismissNotice: (id: number) => void;
+  clearNotices: () => void;
 
   openWorkspace: () => Promise<void>;
   /** Open a directory directly (startup restore) and load its saved tabs/scroll. */
-  openWorkspaceAt: (dir: string) => Promise<boolean>;
+  openWorkspaceAt: (dir: string, options?: { silent?: boolean }) => Promise<boolean>;
   /** Reopen the last project on launch and restore its reading state. */
   restoreReading: () => Promise<void>;
+  /** Projects currently shown as tabs in the title bar. */
+  projects: ProjectTab[];
+  /** True while a project switch is in flight (tabs are briefly disabled). */
+  workspaceSwitching: boolean;
+  /** Remove a project tab; the last project cannot be removed. */
+  closeProject: (rootPath: string) => Promise<void>;
   /** Flush the debounced reading-state save (app hide/quit). */
   flushReading: () => Promise<void>;
   loadTree: (relPath: string) => Promise<void>;
@@ -134,6 +175,8 @@ interface AppState {
   openFile: (relPath: string) => Promise<void>;
   /** Close an editor tab; the neighboring tab becomes active when the active one closes. */
   closeDoc: (relPath: string) => Promise<void>;
+  /** Close every open tab at once. */
+  closeAllDocs: () => Promise<void>;
   openFileAt: (relPath: string, startLine: number, endLine: number) => Promise<void>;
   /** If the target file is already open, only reveal (avoids re-reading it and losing scroll) */
   revealAt: (relPath: string, startLine: number, endLine: number) => void;
@@ -169,6 +212,9 @@ interface AppState {
 }
 
 let readingSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+const NOTICE_LIMIT = 60;
+let nextNoticeId = 0;
 
 function readingSnapshot(state: AppState): {
   openFiles: string[];
@@ -207,24 +253,6 @@ function scheduleReadingSave(get: () => AppState): void {
     readingSaveTimer = null;
     void persistReadingState(get);
   }, 250);
-}
-
-function findEnclosing(symbols: SymbolNode[], range: Range): SymbolNode | null {
-  let best: SymbolNode | null = null;
-  const pos = range.start;
-  const visit = (nodes: SymbolNode[]) => {
-    for (const s of nodes) {
-      const { start, end } = s.fullRange;
-      const after = pos.line > start.line || (pos.line === start.line && pos.column >= start.column);
-      const before = pos.line < end.line || (pos.line === end.line && pos.column <= end.column);
-      if (after && before) {
-        best = s;
-        visit(s.children);
-      }
-    }
-  };
-  visit(symbols);
-  return best;
 }
 
 function findById(nodes: SymbolNode[], id: string): SymbolNode | null {
@@ -270,6 +298,8 @@ function rangeLabel(anchor: NoteAnchor | undefined): string {
 export const useApp = create<AppState>((set, get) => ({
   rootPath: null,
   rootName: null,
+  projects: cachedProjects().projects,
+  workspaceSwitching: false,
   treeCache: {},
   expanded: {},
   openDocs: [],
@@ -281,7 +311,7 @@ export const useApp = create<AppState>((set, get) => ({
   messages: [],
   streaming: false,
   pendingScope: "auto",
-  lastError: null,
+  notices: [],
   indexProgress: null,
   indexDone: false,
   diagnosticsByPath: {},
@@ -293,23 +323,67 @@ export const useApp = create<AppState>((set, get) => ({
   noteDraft: null,
   theme: cachedTheme(),
   fonts: cachedFonts(),
+  tabLayout: cachedTabLayout(),
+  shortcuts: cachedShortcuts(),
   monacoStatus: "",
+
+  reportNotice: (message, level = "error") => {
+    const text = message.trim();
+    if (!text) return;
+    set((s) => {
+      // Repeats of the same message collapse into a single row so a recurring background
+      // failure (e.g. a cancelled request) cannot flood the list.
+      const previous = s.notices.find((n) => n.message === text);
+      const notice: AppNotice = {
+        id: ++nextNoticeId,
+        level,
+        message: text,
+        at: Date.now(),
+        count: (previous?.count ?? 0) + 1,
+      };
+      return {
+        notices: [notice, ...s.notices.filter((n) => n.message !== text)].slice(0, NOTICE_LIMIT),
+      };
+    });
+  },
+
+  dismissNotice: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })),
+
+  clearNotices: () => set({ notices: [] }),
 
   openWorkspace: async () => {
     await get().openWorkspaceAt("");
   },
 
-  openWorkspaceAt: async (dir) => {
+  openWorkspaceAt: async (dir, options) => {
+    if (get().workspaceSwitching) return false;
+    const silent = options?.silent === true;
+    set({ workspaceSwitching: true });
     try {
       await get().flushReading();
+      if (get().streaming && get().currentSessionId) {
+        try {
+          await window.guanzhao.chat.abort(get().currentSessionId!);
+        } catch {
+          /* The old conversation cannot outlive its project switch. */
+        }
+      }
       const { rootPath, name } = await window.guanzhao.workspace.open(dir);
-      workspaceEpoch += 1;
+      const epoch = ++workspaceEpoch;
       nextOpenOrder = 0;
       latestOpenRequest = 0;
       openOrderByPath.clear();
+
+      const previous = get().projects;
+      const projects = previous.some((project) => project.rootPath === rootPath)
+        ? previous.map((project) => (project.rootPath === rootPath ? { rootPath, name } : project))
+        : [...previous, { rootPath, name }];
+      saveProjects(projects, rootPath);
+
       set({
         rootPath,
         rootName: name,
+        projects,
         treeCache: {},
         expanded: { "": true },
         indexProgress: null,
@@ -320,8 +394,14 @@ export const useApp = create<AppState>((set, get) => ({
         currentSymbols: [],
         messages: [],
         currentSessionId: null,
+        streaming: false,
         notes: [],
         noteDraft: null,
+        selection: null,
+        cursorLine: 0,
+        revealRequest: null,
+        references: null,
+        referencesFor: null,
       });
 
       let saved: ReadingProjectState = { openFiles: [], activeFile: "", scrollTop: {} };
@@ -331,6 +411,7 @@ export const useApp = create<AppState>((set, get) => ({
         /* A missing/corrupt state file just means a fresh reading session */
       }
       await Promise.all([get().loadTree(""), get().refreshNotes()]);
+      if (epoch !== workspaceEpoch) return false;
       const docs = (
         await Promise.all(
           (saved.openFiles ?? []).map(async (path) => {
@@ -342,6 +423,7 @@ export const useApp = create<AppState>((set, get) => ({
           }),
         )
       ).filter((doc): doc is TextDocument => doc !== null);
+      if (epoch !== workspaceEpoch) return false;
       const active =
         docs.find((doc) => doc.path === saved.activeFile) ?? docs[docs.length - 1] ?? null;
       docs.forEach((doc, index) => openOrderByPath.set(doc.path, index + 1));
@@ -359,20 +441,52 @@ export const useApp = create<AppState>((set, get) => ({
       if (active) await get().refreshSymbols();
       return true;
     } catch (err) {
-      if ((err as Error).message !== "cancelled") {
-        set({ lastError: (err as Error).message });
+      if (!silent && !isCancellationReason(err)) {
+        get().reportNotice((err as Error).message);
       }
       return false;
+    } finally {
+      if (get().workspaceSwitching) set({ workspaceSwitching: false });
     }
+  },
+
+  closeProject: async (rootPath) => {
+    const { projects, rootPath: activeRoot } = get();
+    if (projects.length <= 1) return;
+    const index = projects.findIndex((project) => project.rootPath === rootPath);
+    if (index < 0) return;
+    if (rootPath === activeRoot) {
+      const fallback = projects[index + 1] ?? projects[index - 1];
+      if (!fallback) return;
+      const opened = await get().openWorkspaceAt(fallback.rootPath);
+      if (!opened) return;
+    }
+    const remaining = get().projects.filter((project) => project.rootPath !== rootPath);
+    saveProjects(remaining, get().rootPath);
+    set({ projects: remaining });
   },
 
   restoreReading: async () => {
     try {
+      const stored = cachedProjects();
+      const candidates: string[] = [];
+      if (stored.active) candidates.push(stored.active);
+      for (const project of stored.projects) {
+        if (!candidates.includes(project.rootPath)) candidates.push(project.rootPath);
+      }
+      for (const root of candidates) {
+        if (await get().openWorkspaceAt(root, { silent: candidates.length > 1 })) return;
+      }
+      // Backward compatibility: older builds only persisted one last project in Go prefs.
       const last = await window.guanzhao.reading.lastProject();
-      if (!last) return;
-      await get().openWorkspaceAt(last);
+      if (last && !candidates.includes(last)) {
+        if (await get().openWorkspaceAt(last, { silent: true })) return;
+      }
+      if (candidates.length > 0) {
+        get().reportNotice("无法恢复上次打开的项目，请从标题栏重新打开", "warn");
+      }
     } catch (err) {
-      set({ lastError: `恢复上次项目失败：${(err as Error).message}` });
+      get().reportNotice(`恢复上次项目失败：${(err as Error).message}`);
     }
   },
 
@@ -385,7 +499,9 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   loadTree: async (relPath: string) => {
+    const epoch = workspaceEpoch;
     const nodes = await window.guanzhao.workspace.getTree(relPath);
+    if (epoch !== workspaceEpoch) return;
     set((s) => ({ treeCache: { ...s.treeCache, [relPath]: nodes } }));
   },
 
@@ -406,7 +522,6 @@ export const useApp = create<AppState>((set, get) => ({
         selection: null,
         cursorLine: 0,
         revealRequest: null,
-        lastError: null,
       });
       void persistReadingState(get);
       await get().refreshSymbols();
@@ -436,7 +551,6 @@ export const useApp = create<AppState>((set, get) => ({
           selection: null,
           cursorLine: 0,
           revealRequest: null,
-          lastError: null,
         };
       });
       void persistReadingState(get);
@@ -444,7 +558,7 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (err) {
       // The reference may be a model hallucination or a deleted file: surface a visible
       // error instead of an unhandled rejection
-      set({ lastError: `无法打开 ${relPath}：${(err as Error).message}` });
+      get().reportNotice(`无法打开 ${relPath}：${(err as Error).message}`);
     }
   },
 
@@ -471,6 +585,25 @@ export const useApp = create<AppState>((set, get) => ({
     if (nextActive) await get().refreshSymbols();
   },
 
+  closeAllDocs: async () => {
+    const { openDocs } = get();
+    if (openDocs.length === 0) return;
+    openOrderByPath.clear();
+    nextOpenOrder = 0;
+    set({
+      openDocs: [],
+      currentDoc: null,
+      currentSymbols: [],
+      selection: null,
+      cursorLine: 0,
+      revealRequest: null,
+      references: null,
+      referencesFor: null,
+      noteDraft: null,
+    });
+    void persistReadingState(get);
+  },
+
   openFileAt: async (relPath: string, startLine: number, endLine: number) => {
     await get().openFile(relPath);
     if (get().currentDoc?.path !== relPath) return;
@@ -488,13 +621,16 @@ export const useApp = create<AppState>((set, get) => ({
   refreshSymbols: async () => {
     const doc = get().currentDoc;
     if (!doc) return;
+    const epoch = workspaceEpoch;
     try {
       const symbols = await window.guanzhao.outline.getSymbols(doc.path);
-      // Ignore a slow response after the user switched tabs or closed the file.
-      if (get().currentDoc?.path !== doc.path) return;
+      // Ignore a slow response after the user switched tabs/projects or closed the file.
+      if (epoch !== workspaceEpoch || get().currentDoc?.path !== doc.path) return;
       set({ currentSymbols: symbols });
     } catch {
-      if (get().currentDoc?.path === doc.path) set({ currentSymbols: [] });
+      if (epoch === workspaceEpoch && get().currentDoc?.path === doc.path) {
+        set({ currentSymbols: [] });
+      }
     }
   },
 
@@ -521,14 +657,14 @@ export const useApp = create<AppState>((set, get) => ({
       scope = { type: "project", workspaceId: get().rootPath ?? "" };
     } else if (pendingScope === "file" || !currentDoc) {
       if (!currentDoc) {
-        set({ lastError: "请先打开一个文件，或选择'整个项目'作用域" });
+        get().reportNotice("请先打开一个文件，或选择'整个项目'作用域", "info");
         return;
       }
       scope = { type: "file", path: currentDoc.path };
     } else if (selection) {
       scope = { type: "block", path: currentDoc.path, range: selection };
     } else {
-      const sym = findEnclosing(currentSymbols, {
+      const sym = findEnclosingSymbol(currentSymbols, {
         start: { line: get().cursorLine, column: 0 },
         end: { line: get().cursorLine, column: 0 },
       });
@@ -573,7 +709,6 @@ export const useApp = create<AppState>((set, get) => ({
         },
       ],
       streaming: true,
-      lastError: null,
     });
     try {
       const result = await window.guanzhao.chat.ask({ sessionId, scope, question });
@@ -591,7 +726,7 @@ export const useApp = create<AppState>((set, get) => ({
             error: true,
           };
         }
-        return { messages: next, streaming: false, lastError: (err as Error).message };
+        return { messages: next, streaming: false };
       });
     }
   },
@@ -602,7 +737,7 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       await window.guanzhao.chat.abort(sessionId);
     } catch (err) {
-      set({ lastError: `中止失败：${(err as Error).message}` });
+      get().reportNotice(`中止失败：${(err as Error).message}`);
     }
   },
 
@@ -611,7 +746,8 @@ export const useApp = create<AppState>((set, get) => ({
       const refs = await window.guanzhao.lsp.references(relPath, position);
       set({ references: refs, referencesFor: { path: relPath, line: position.line } });
     } catch (err) {
-      set({ references: [], lastError: `查找引用失败：${(err as Error).message}` });
+      set({ references: [] });
+      get().reportNotice(`查找引用失败：${(err as Error).message}`);
     }
   },
 
@@ -624,7 +760,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   resumeSession: (sessionId, messages) => {
     if (get().streaming) return;
-    set({ currentSessionId: sessionId, messages, lastError: null });
+    set({ currentSessionId: sessionId, messages });
   },
 
   handleStreamEvent: (e) => {
@@ -692,7 +828,8 @@ export const useApp = create<AppState>((set, get) => ({
     if (p.error) {
       // Either the lexical or vector phase can fail; report uniformly (leaves an
       // already-ready indexDone state untouched)
-      set({ indexProgress: p, lastError: `索引失败：${p.error}` });
+      set({ indexProgress: p });
+      get().reportNotice(`索引失败：${p.error}`);
       return;
     }
     // indexDone only means the lexical index is ready; the vector phase is shown separately
@@ -706,35 +843,43 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   handleDiagnosticsEvent: (path) => {
-    void window.guanzhao.lsp.diagnostics(path).then((diags) => {
-      set((s) => ({ diagnosticsByPath: { ...s.diagnosticsByPath, [path]: diags } }));
-    });
+    void window.guanzhao.lsp
+      .diagnostics(path)
+      .then((diags) => {
+        set((s) => ({ diagnosticsByPath: { ...s.diagnosticsByPath, [path]: diags } }));
+      })
+      .catch(() => {
+        /* Diagnostics are best-effort; a cancelled/failed request must not surface as an app error */
+      });
   },
 
   clearReveal: () => set({ revealRequest: null }),
 
   refreshNotes: async () => {
-    if (!get().rootPath) {
+    const rootPath = get().rootPath;
+    if (!rootPath) {
       set({ notes: [] });
       return;
     }
     try {
-      set({ notes: await window.guanzhao.notes.list() });
+      const notes = await window.guanzhao.notes.list();
+      if (get().rootPath !== rootPath) return;
+      set({ notes });
     } catch (err) {
-      set({ lastError: (err as Error).message });
+      get().reportNotice((err as Error).message);
     }
   },
 
   beginNoteFromSelection: () => {
     const { currentDoc, selection, cursorLine, currentSymbols } = get();
     if (!currentDoc) {
-      set({ lastError: "请先打开一个文件再添加笔记" });
+      get().reportNotice("请先打开一个文件再添加笔记", "info");
       return;
     }
     let start = selection?.start.line ?? cursorLine;
     let end = selection?.end.line ?? cursorLine;
     if (!selection) {
-      const sym = findEnclosing(currentSymbols, {
+      const sym = findEnclosingSymbol(currentSymbols, {
         start: { line: cursorLine, column: 0 },
         end: { line: cursorLine, column: 0 },
       });
@@ -819,7 +964,7 @@ export const useApp = create<AppState>((set, get) => ({
       set({ noteDraft: null });
       await get().refreshNotes();
     } catch (err) {
-      set({ lastError: (err as Error).message });
+      get().reportNotice((err as Error).message);
     }
   },
 
@@ -828,7 +973,7 @@ export const useApp = create<AppState>((set, get) => ({
       await window.guanzhao.notes.remove(id);
       await get().refreshNotes();
     } catch (err) {
-      set({ lastError: (err as Error).message });
+      get().reportNotice((err as Error).message);
     }
   },
 
@@ -836,6 +981,23 @@ export const useApp = create<AppState>((set, get) => ({
     applyTheme(theme);
     set({ theme });
     void window.guanzhao.settings.setTheme(theme).catch(() => undefined);
+  },
+
+  setTabLayout: (tabLayout) => {
+    saveTabLayout(tabLayout);
+    set({ tabLayout });
+  },
+
+  setShortcut: (action, value) => {
+    const shortcuts = { ...get().shortcuts, [action]: value };
+    saveShortcuts(shortcuts);
+    set({ shortcuts });
+  },
+
+  resetShortcuts: () => {
+    const shortcuts = defaultShortcuts();
+    saveShortcuts(shortcuts);
+    set({ shortcuts });
   },
 
   syncTheme: async () => {

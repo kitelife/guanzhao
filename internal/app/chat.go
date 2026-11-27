@@ -6,12 +6,12 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"dev.guanzhao.app/desktop/internal/codetool"
 	"dev.guanzhao.app/desktop/internal/ids"
 	"dev.guanzhao.app/desktop/internal/llm"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,6 +325,38 @@ func (c *Chat) Abort(ctx context.Context, sessionID string) error {
 // ListSessions returns the session list for the current project.
 func (c *Chat) ListSessions() []SessionMeta {
 	return c.store.listSessions(c.workspace())
+}
+
+// DeleteSession removes a session from the current project (index + JSONL transcript).
+func (c *Chat) DeleteSession(sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return errors.New("会话不存在")
+	}
+	workspaceID := c.workspace()
+	session := c.store.getSession(sessionID)
+	if session == nil {
+		return errors.New("会话不存在")
+	}
+	if session.WorkspaceID != workspaceID {
+		return errors.New("不能删除其他项目的会话")
+	}
+	c.mu.Lock()
+	run := c.runs[sessionID]
+	if c.currentSess == sessionID {
+		c.currentSess = ""
+	}
+	c.mu.Unlock()
+	if run != nil {
+		run.mu.Lock()
+		run.aborted = true
+		if run.cancel != nil {
+			run.cancel()
+		}
+		run.mu.Unlock()
+	}
+	c.store.deleteSession(sessionID)
+	return c.logs.remove(sessionID)
 }
 
 // ListMessages returns the question/answer index for a session.
