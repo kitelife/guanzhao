@@ -2,8 +2,8 @@ package app
 
 import (
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/index"
-	"dev.guanzhao.app/desktop/internal/symbols"
+	"dev.guanzhao.app/internal/index"
+	"dev.guanzhao.app/internal/symbols"
 	"sort"
 	"strings"
 	"time"

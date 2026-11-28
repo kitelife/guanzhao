@@ -9,7 +9,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/model"
 	"regexp"
 	"sort"
 	"strings"

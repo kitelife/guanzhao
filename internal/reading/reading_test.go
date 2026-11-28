@@ -3,7 +3,7 @@ package reading
 import (
 	"testing"
 
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/model"
 )
 
 func TestSaveAndReload(t *testing.T) {

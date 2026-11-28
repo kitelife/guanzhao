@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"dev.guanzhao.app/desktop/internal/embedlocal"
+	"dev.guanzhao.app/internal/embedlocal"
 )
 
 // queryStartTimeout keeps a cold search from blocking on a large model download;

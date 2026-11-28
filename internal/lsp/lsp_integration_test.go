@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"dev.guanzhao.app/desktop/internal/model"
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/model"
+	"dev.guanzhao.app/internal/workspace"
 )
 
 // End-to-end validation against a real typescript-language-server (server must be in PATH):

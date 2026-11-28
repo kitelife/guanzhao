@@ -2,9 +2,9 @@ package app
 
 import (
 	"context"
-	"dev.guanzhao.app/desktop/internal/embedding"
-	"dev.guanzhao.app/desktop/internal/llm"
-	"dev.guanzhao.app/desktop/internal/symbols"
+	"dev.guanzhao.app/internal/embedding"
+	"dev.guanzhao.app/internal/llm"
+	"dev.guanzhao.app/internal/symbols"
 	"fmt"
 	"os"
 	"os/exec"

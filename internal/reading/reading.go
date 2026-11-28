@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/model"
 )
 
 const (

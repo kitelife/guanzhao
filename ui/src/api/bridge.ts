@@ -16,6 +16,7 @@ import type {
   NoteUpdateInput,
   ProviderConfigPatch,
   ProviderTestInput,
+  WorkspaceChanges,
 } from "@guanzhao/protocol";
 import { Chat, Index, Lsp, Notes, Reading, Settings, Workspace, events } from "../mygo";
 import type { FileNode } from "@guanzhao/protocol";
@@ -26,6 +27,10 @@ const api: GuanzhaoAPI = {
     open: (dir?: string) => Workspace.open(dir ?? ""),
     getTree: (relPath: string) => Workspace.getTree(relPath) as unknown as Promise<FileNode[]>,
     readFile: (relPath: string) => Workspace.readFile(relPath),
+    searchText: (dir, query, caseSensitive, maxResults) =>
+      Workspace.searchText(dir, query, caseSensitive, maxResults),
+    onChanged: (cb) =>
+      events.workspaceChanged.on((batch) => cb(batch as WorkspaceChanges)),
   },
   reading: {
     lastProject: () => Reading.lastProject(),

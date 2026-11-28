@@ -29,6 +29,8 @@ import type {
   ReadingProjectState,
   SymbolNode,
   TextDocument,
+  TextSearchMatch,
+  WorkspaceChanges,
 } from "@guanzhao/protocol";
 
 export interface ChatToolRun {
@@ -108,7 +110,15 @@ export interface NoteDraft {
 let nextOpenOrder = 0;
 let latestOpenRequest = 0;
 let workspaceEpoch = 0;
+let searchEpoch = 0;
 const openOrderByPath = new Map<string, number>();
+/** Latest on-disk reload per path, so a slow read cannot overwrite a newer one. */
+const docChangeSeq = new Map<string, number>();
+
+function parentDir(relPath: string): string {
+  const idx = relPath.lastIndexOf("/");
+  return idx >= 0 ? relPath.slice(0, idx) : "";
+}
 
 interface AppState {
   rootPath: string | null;
@@ -130,6 +140,20 @@ interface AppState {
   indexProgress: IndexProgressEvent | null;
   indexDone: boolean;
   diagnosticsByPath: Record<string, DiagnosticInfo[]>;
+  /** Project/directory keyword search dock (bottom of the files+editor columns). */
+  searchOpen: boolean;
+  searchQuery: string;
+  /** Search scope: "" = whole project, otherwise a project-relative directory. */
+  searchDir: string;
+  searchCaseSensitive: boolean;
+  searchResults: TextSearchMatch[];
+  searchTruncated: boolean;
+  searchFiles: number;
+  searchLoading: boolean;
+  searchError: string | null;
+  runSearch: (query: string, dir?: string, caseSensitive?: boolean) => Promise<void>;
+  setSearchDir: (dir: string) => void;
+  closeSearch: () => void;
   /** Reference jump request: reveal and highlight after opening the file */
   revealRequest: { path: string; startLine: number; endLine: number } | null;
   /** LSP find-references results ("References" tab in the right pane) */
@@ -195,6 +219,14 @@ interface AppState {
   handleStreamEvent: (e: ChatStreamEvent) => void;
   handleIndexProgress: (p: IndexProgressEvent) => void;
   handleDiagnosticsEvent: (path: string) => void;
+  /** Apply batched on-disk changes to open tabs, the file tree, and stale panels. */
+  handleWorkspaceChange: (batch: WorkspaceChanges) => void;
+  /** Re-read one open document from disk, preserving its tab and scroll state. */
+  reloadOpenDoc: (relPath: string) => Promise<void>;
+  /** Safety net for missed watcher events (e.g. watch limits): re-read every open tab. */
+  refreshOpenDocs: () => void;
+  /** Move an open tab after its file was renamed on disk. */
+  renameOpenDoc: (oldPath: string, newPath: string) => Promise<void>;
   clearReveal: () => void;
   refreshNotes: () => Promise<void>;
   beginNoteFromSelection: () => void;
@@ -315,6 +347,15 @@ export const useApp = create<AppState>((set, get) => ({
   indexProgress: null,
   indexDone: false,
   diagnosticsByPath: {},
+  searchOpen: false,
+  searchQuery: "",
+  searchDir: "",
+  searchCaseSensitive: false,
+  searchResults: [],
+  searchTruncated: false,
+  searchFiles: 0,
+  searchLoading: false,
+  searchError: null,
   revealRequest: null,
   references: null,
   referencesFor: null,
@@ -373,6 +414,7 @@ export const useApp = create<AppState>((set, get) => ({
       nextOpenOrder = 0;
       latestOpenRequest = 0;
       openOrderByPath.clear();
+      docChangeSeq.clear();
 
       const previous = get().projects;
       const projects = previous.some((project) => project.rootPath === rootPath)
@@ -388,6 +430,7 @@ export const useApp = create<AppState>((set, get) => ({
         expanded: { "": true },
         indexProgress: null,
         indexDone: false,
+        diagnosticsByPath: {},
         openDocs: [],
         scrollTops: {},
         currentDoc: null,
@@ -402,7 +445,16 @@ export const useApp = create<AppState>((set, get) => ({
         revealRequest: null,
         references: null,
         referencesFor: null,
+        searchOpen: false,
+        searchQuery: "",
+        searchDir: "",
+        searchResults: [],
+        searchTruncated: false,
+        searchFiles: 0,
+        searchLoading: false,
+        searchError: null,
       });
+      searchEpoch += 1;
 
       let saved: ReadingProjectState = { openFiles: [], activeFile: "", scrollTop: {} };
       try {
@@ -624,11 +676,12 @@ export const useApp = create<AppState>((set, get) => ({
     const epoch = workspaceEpoch;
     try {
       const symbols = await window.guanzhao.outline.getSymbols(doc.path);
-      // Ignore a slow response after the user switched tabs/projects or closed the file.
-      if (epoch !== workspaceEpoch || get().currentDoc?.path !== doc.path) return;
+      // Ignore a slow response after the user switched tabs/projects, closed the file,
+      // or the document was reloaded from disk in the meantime.
+      if (epoch !== workspaceEpoch || get().currentDoc !== doc) return;
       set({ currentSymbols: symbols });
     } catch {
-      if (epoch === workspaceEpoch && get().currentDoc?.path === doc.path) {
+      if (epoch === workspaceEpoch && get().currentDoc === doc) {
         set({ currentSymbols: [] });
       }
     }
@@ -647,6 +700,63 @@ export const useApp = create<AppState>((set, get) => ({
     scheduleReadingSave(get);
   },
   setPendingScope: (s) => set({ pendingScope: s }),
+
+  runSearch: async (query, dir, caseSensitive) => {
+    const text = query.trim();
+    const targetDir = dir ?? get().searchDir;
+    const sensitive = caseSensitive ?? get().searchCaseSensitive;
+    const epoch = ++searchEpoch;
+    if (!text) {
+      set({
+        searchOpen: false,
+        searchQuery: query,
+        searchDir: targetDir,
+        searchCaseSensitive: sensitive,
+        searchResults: [],
+        searchTruncated: false,
+        searchFiles: 0,
+        searchLoading: false,
+        searchError: null,
+      });
+      return;
+    }
+    const workspace = workspaceEpoch;
+    set({
+      searchOpen: true,
+      searchQuery: query,
+      searchDir: targetDir,
+      searchCaseSensitive: sensitive,
+      searchLoading: true,
+      searchError: null,
+    });
+    try {
+      const result = await window.guanzhao.workspace.searchText(targetDir, text, sensitive, 500);
+      if (epoch !== searchEpoch || workspace !== workspaceEpoch) return;
+      set({
+        searchResults: result.matches,
+        searchTruncated: result.truncated,
+        searchFiles: result.files,
+        searchLoading: false,
+      });
+    } catch (err) {
+      if (epoch !== searchEpoch || workspace !== workspaceEpoch) return;
+      set({
+        searchResults: [],
+        searchTruncated: false,
+        searchFiles: 0,
+        searchLoading: false,
+        searchError: (err as Error).message,
+      });
+    }
+  },
+
+  setSearchDir: (dir) => {
+    set({ searchDir: dir, searchOpen: true });
+    const { searchQuery, searchCaseSensitive } = get();
+    if (searchQuery.trim()) void get().runSearch(searchQuery, dir, searchCaseSensitive);
+  },
+
+  closeSearch: () => set({ searchOpen: false, searchLoading: false }),
 
   ask: async (question: string) => {
     const { currentDoc, selection, currentSymbols, pendingScope, messages, streaming } = get();
@@ -742,10 +852,15 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   findReferences: async (relPath, position) => {
+    const epoch = workspaceEpoch;
     try {
       const refs = await window.guanzhao.lsp.references(relPath, position);
+      // A project switch while the request was in flight: the old project's references
+      // must not overwrite the freshly cleared panel.
+      if (epoch !== workspaceEpoch) return;
       set({ references: refs, referencesFor: { path: relPath, line: position.line } });
     } catch (err) {
+      if (epoch !== workspaceEpoch) return;
       set({ references: [] });
       get().reportNotice(`查找引用失败：${(err as Error).message}`);
     }
@@ -843,14 +958,169 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   handleDiagnosticsEvent: (path) => {
+    const epoch = workspaceEpoch;
     void window.guanzhao.lsp
       .diagnostics(path)
       .then((diags) => {
+        // Drop a response that resolves after the project already switched: otherwise the
+        // previous project's diagnostics leak into the new project's Problems panel.
+        if (epoch !== workspaceEpoch) return;
         set((s) => ({ diagnosticsByPath: { ...s.diagnosticsByPath, [path]: diags } }));
       })
       .catch(() => {
         /* Diagnostics are best-effort; a cancelled/failed request must not surface as an app error */
       });
+  },
+
+  handleWorkspaceChange: (batch) => {
+    const rootPath = get().rootPath;
+    if (!rootPath || batch.rootPath !== rootPath || batch.changes.length === 0) return;
+    const dirs = new Set<string>();
+    const tasks: Promise<void>[] = [];
+    let ignoreRulesChanged = false;
+
+    for (const change of batch.changes) {
+      if (change.path === ".gitignore") ignoreRulesChanged = true;
+      if (change.op !== "write") {
+        dirs.add(parentDir(change.path));
+        if (change.op === "rename" && change.oldPath) dirs.add(parentDir(change.oldPath));
+      }
+
+      if (change.isDir) {
+        if (change.op === "remove") {
+          const prefix = `${change.path}/`;
+          for (const doc of get().openDocs) {
+            if (doc.path.startsWith(prefix)) tasks.push(get().closeDoc(doc.path));
+          }
+        } else if (change.op === "rename" && change.oldPath) {
+          const prefix = `${change.oldPath}/`;
+          for (const doc of get().openDocs) {
+            if (!doc.path.startsWith(prefix)) continue;
+            const nextPath = `${change.path}/${doc.path.slice(prefix.length)}`;
+            tasks.push(get().renameOpenDoc(doc.path, nextPath));
+          }
+        }
+        continue;
+      }
+
+      if (change.op === "remove") {
+        if (get().referencesFor?.path === change.path) get().clearReferences();
+        if (get().openDocs.some((doc) => doc.path === change.path)) {
+          tasks.push(get().closeDoc(change.path));
+        }
+      } else if (change.op === "rename" && change.oldPath) {
+        tasks.push(get().renameOpenDoc(change.oldPath, change.path));
+      } else {
+        tasks.push(get().reloadOpenDoc(change.path));
+      }
+    }
+
+    if (ignoreRulesChanged) {
+      const loaded = Object.keys(get().treeCache);
+      set({ treeCache: {} });
+      for (const dir of new Set(["", ...loaded])) {
+        if (dir === "" || get().expanded[dir]) void get().loadTree(dir);
+      }
+    } else if (dirs.size > 0) {
+      set((s) => {
+        const treeCache = { ...s.treeCache };
+        for (const dir of dirs) delete treeCache[dir];
+        return { treeCache };
+      });
+      for (const dir of dirs) {
+        if (dir === "" || get().expanded[dir]) void get().loadTree(dir);
+      }
+    }
+
+    void Promise.all(tasks);
+  },
+
+  reloadOpenDoc: async (relPath) => {
+    if (!get().openDocs.some((doc) => doc.path === relPath)) return;
+    const epoch = workspaceEpoch;
+    const seq = (docChangeSeq.get(relPath) ?? 0) + 1;
+    docChangeSeq.set(relPath, seq);
+    try {
+      const doc = await window.guanzhao.workspace.readFile(relPath);
+      if (epoch !== workspaceEpoch || docChangeSeq.get(relPath) !== seq) return;
+      const current = get().openDocs.find((item) => item.path === relPath);
+      if (!current) return;
+      if (current.text === doc.text && current.truncated === doc.truncated) return;
+      set((s) => ({
+        openDocs: s.openDocs.map((item) => (item.path === relPath ? doc : item)),
+        currentDoc: s.currentDoc?.path === relPath ? doc : s.currentDoc,
+      }));
+      // Reference positions belong to the old text; the user can query again.
+      if (get().referencesFor?.path === relPath) get().clearReferences();
+      if (get().currentDoc?.path === relPath) await get().refreshSymbols();
+    } catch {
+      /* A delete/atomic-save may briefly unlink the path; the remove event handles it. */
+    }
+  },
+
+  refreshOpenDocs: () => {
+    // Project switching will re-read every tab from the new root anyway.
+    if (get().workspaceSwitching) return;
+    for (const doc of get().openDocs) void get().reloadOpenDoc(doc.path);
+  },
+
+  renameOpenDoc: async (oldPath, newPath) => {
+    if (oldPath === newPath) {
+      await get().reloadOpenDoc(newPath);
+      return;
+    }
+    const wasOpen = get().openDocs.some((doc) => doc.path === oldPath);
+    if (!wasOpen) {
+      await get().reloadOpenDoc(newPath);
+      return;
+    }
+    const epoch = workspaceEpoch;
+    const seq = (docChangeSeq.get(newPath) ?? 0) + 1;
+    docChangeSeq.set(newPath, seq);
+    try {
+      const doc = await window.guanzhao.workspace.readFile(newPath);
+      if (epoch !== workspaceEpoch || docChangeSeq.get(newPath) !== seq) return;
+      let renamed = false;
+      set((s) => {
+        const index = s.openDocs.findIndex((item) => item.path === oldPath);
+        if (index < 0) return {};
+        renamed = true;
+        const openDocs = s.openDocs.map((item) => (item.path === oldPath ? doc : item));
+        const duplicate = openDocs.findIndex((item) => item.path === newPath && item !== doc);
+        if (duplicate >= 0) openDocs.splice(duplicate, 1);
+        const scrollTops = { ...s.scrollTops };
+        if (scrollTops[oldPath] !== undefined) {
+          scrollTops[newPath] = scrollTops[oldPath];
+          delete scrollTops[oldPath];
+        }
+        const diagnosticsByPath = { ...s.diagnosticsByPath };
+        if (diagnosticsByPath[oldPath]) {
+          diagnosticsByPath[newPath] = diagnosticsByPath[oldPath];
+          delete diagnosticsByPath[oldPath];
+        }
+        return {
+          openDocs,
+          currentDoc:
+            s.currentDoc?.path === oldPath || s.currentDoc?.path === newPath ? doc : s.currentDoc,
+          scrollTops,
+          diagnosticsByPath,
+          referencesFor:
+            s.referencesFor?.path === oldPath
+              ? { ...s.referencesFor, path: newPath }
+              : s.referencesFor,
+        };
+      });
+      if (!renamed) return;
+      const order = openOrderByPath.get(oldPath);
+      if (order !== undefined) {
+        openOrderByPath.delete(oldPath);
+        openOrderByPath.set(newPath, order);
+      }
+      void persistReadingState(get);
+      if (get().currentDoc?.path === newPath) await get().refreshSymbols();
+    } catch {
+      /* The new path may not be readable yet; a later event will retry. */
+    }
   },
 
   clearReveal: () => set({ revealRequest: null }),

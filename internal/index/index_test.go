@@ -1,7 +1,8 @@
 package index
 
 import (
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/model"
+	"dev.guanzhao.app/internal/workspace"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,6 +58,45 @@ func TestRepoMap(t *testing.T) {
 	out := index.BuildRepoMap(2000, "User")
 	if out == "" || !contains(out, "User") {
 		t.Fatalf("repo map lacks User: %q", out)
+	}
+}
+
+func TestNotifyChangedDefersUntilBuildFinishes(t *testing.T) {
+	index, dir := newTestIndex(t)
+	defer index.Close()
+
+	abs := filepath.Join(dir, "src", "math.ts")
+	if err := os.WriteFile(abs, []byte("export function multiplyNumbers(a: number) { return a * 2; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	index.mu.Lock()
+	index.onProgress = func(model.IndexProgress) {}
+	index.building = true
+	index.mu.Unlock()
+	index.NotifyChanged([]string{"src/math.ts"})
+	if hits := index.Search("multiplyNumbers", 5); len(hits) != 0 {
+		t.Fatalf("change applied during build: %+v", hits)
+	}
+	index.mu.Lock()
+	pending := index.pending["src/math.ts"]
+	index.building = false
+	index.mu.Unlock()
+	if !pending {
+		t.Fatal("change during build was not queued")
+	}
+
+	index.flushChanges()
+	if hits := index.Search("multiplyNumbers", 5); len(hits) == 0 {
+		t.Fatal("queued change was not indexed after the build")
+	}
+
+	index.NotifyChanged([]string{"notes.xyz"})
+	index.mu.Lock()
+	_, queued := index.pending["notes.xyz"]
+	index.mu.Unlock()
+	if queued {
+		t.Fatal("non-source file must not enter the index queue")
 	}
 }
 

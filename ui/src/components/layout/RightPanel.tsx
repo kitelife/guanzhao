@@ -15,8 +15,13 @@ export function RightPanel() {
   const rootName = useApp((s) => s.rootName);
   const symbols = useApp((s) => s.currentSymbols);
   const diagnosticsByPath = useApp((s) => s.diagnosticsByPath);
+  const openDocs = useApp((s) => s.openDocs);
   const references = useApp((s) => s.references);
-  const problems = Object.values(diagnosticsByPath).reduce((n, ds) => n + ds.length, 0);
+  const openPaths = new Set(openDocs.map((doc) => doc.path));
+  const problems = Object.entries(diagnosticsByPath).reduce(
+    (n, [path, ds]) => (openPaths.has(path) ? n + ds.length : n),
+    0,
+  );
   const [tab, setTab] = useState<Tab>("files");
 
   return (

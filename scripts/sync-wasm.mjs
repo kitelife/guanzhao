@@ -12,6 +12,7 @@ const out = join(root, "public", "wasm");
 const grammars = [
   "typescript", "tsx", "javascript", "python", "rust", "go", "java",
   "c", "cpp", "kotlin", "ruby", "php", "swift", "markdown", "json",
+  "css", "html", "yaml",
 ];
 
 rmSync(out, { recursive: true, force: true });

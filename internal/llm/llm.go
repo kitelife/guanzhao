@@ -11,7 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/model"
 	"io"
 	"net/http"
 	"sort"

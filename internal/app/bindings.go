@@ -16,6 +16,15 @@ func (a workspaceAPI) GetTree(relPath string) ([]FileNode, error) {
 func (a workspaceAPI) ReadFile(relPath string) (TextDocument, error) {
 	return a.app.workspace.ReadFile(relPath)
 }
+func (a workspaceAPI) SearchText(
+	ctx context.Context,
+	dir string,
+	query string,
+	caseSensitive bool,
+	maxResults int,
+) (TextSearchResult, error) {
+	return a.app.workspace.SearchText(ctx, dir, query, caseSensitive, maxResults)
+}
 
 type readingAPI struct{ app *App }
 

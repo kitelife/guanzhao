@@ -18,8 +18,12 @@ const SEV_CLASS: Record<number, string> = {
 
 export function ProblemsPanel({ embedded = false }: { embedded?: boolean }) {
   const diagnosticsByPath = useApp((s) => s.diagnosticsByPath);
+  const openDocs = useApp((s) => s.openDocs);
   const openFileAt = useApp((s) => s.openFileAt);
-  const entries = Object.entries(diagnosticsByPath).filter(([, ds]) => ds.length > 0);
+  const openPaths = new Set(openDocs.map((doc) => doc.path));
+  const entries = Object.entries(diagnosticsByPath).filter(
+    ([file, ds]) => ds.length > 0 && openPaths.has(file),
+  );
   const total = entries.reduce((n, [, ds]) => n + ds.length, 0);
 
   return (

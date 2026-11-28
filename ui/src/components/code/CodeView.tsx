@@ -351,6 +351,20 @@ export function CodeView() {
       }
       model.dispose();
     };
+  }, [currentDoc?.path]);
+
+  // External reloads keep the same tab/model; update its text in place so the view,
+  // scroll position, and undo-free reading flow are not torn down.
+  useEffect(() => {
+    if (!currentDoc) return;
+    const ed = editor.current;
+    if (!ed) return;
+    const model = ed.getModel();
+    if (!model || model.uri.toString() !== monaco.Uri.file(currentDoc.path).toString()) return;
+    if (model.getValue() === currentDoc.text) return;
+    const top = ed.getScrollTop();
+    model.setValue(currentDoc.text);
+    ed.setScrollTop(top);
   }, [currentDoc]);
 
   // Render verification: Monaco may "create successfully but render an empty view"

@@ -5,9 +5,9 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
-	"dev.guanzhao.app/desktop/internal/codetool"
-	"dev.guanzhao.app/desktop/internal/index"
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/codetool"
+	"dev.guanzhao.app/internal/index"
+	"dev.guanzhao.app/internal/workspace"
 	"os"
 	"path/filepath"
 )

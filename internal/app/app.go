@@ -2,13 +2,13 @@ package app
 
 import (
 	"context"
-	"dev.guanzhao.app/desktop/internal/fonts"
-	"dev.guanzhao.app/desktop/internal/index"
-	"dev.guanzhao.app/desktop/internal/lsp"
-	"dev.guanzhao.app/desktop/internal/notes"
-	"dev.guanzhao.app/desktop/internal/prefs"
-	"dev.guanzhao.app/desktop/internal/reading"
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/fonts"
+	"dev.guanzhao.app/internal/index"
+	"dev.guanzhao.app/internal/lsp"
+	"dev.guanzhao.app/internal/notes"
+	"dev.guanzhao.app/internal/prefs"
+	"dev.guanzhao.app/internal/reading"
+	"dev.guanzhao.app/internal/workspace"
 	_ "embed"
 	"log"
 	"path/filepath"
@@ -17,18 +17,19 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"dev.guanzhao.app/desktop/internal/embedlocal"
+	"dev.guanzhao.app/internal/embedlocal"
 )
 
 //go:embed assets/tray.png
 var trayIcon []byte
 
 var (
-	chatEvent           = mygo.NewEvent[ChatStreamEvent]("chat:event")
-	indexProgressEvent  = mygo.NewEvent[IndexProgress]("index:progress")
-	lspDiagnosticsEvent = mygo.NewEvent[string]("lsp:diagnostics")
-	notesChangedEvent   = mygo.NewEvent[bool]("notes:changed")
-	openProjectEvent    = mygo.NewEvent[bool]("project:open")
+	chatEvent             = mygo.NewEvent[ChatStreamEvent]("chat:event")
+	indexProgressEvent    = mygo.NewEvent[IndexProgress]("index:progress")
+	lspDiagnosticsEvent   = mygo.NewEvent[string]("lsp:diagnostics")
+	notesChangedEvent     = mygo.NewEvent[bool]("notes:changed")
+	openProjectEvent      = mygo.NewEvent[bool]("project:open")
+	workspaceChangedEvent = mygo.NewEvent[WorkspaceChanges]("workspace:changed")
 )
 
 // App wires up all services and the window.
@@ -49,6 +50,9 @@ type App struct {
 	win     *mygo.Window
 	tray    *mygo.Tray
 	embedMu sync.Mutex
+	watchMu sync.Mutex
+	// watchCancel stops the active project's file watcher when switching projects.
+	watchCancel context.CancelFunc
 	// quitting is set when a quit starts, so window close hides instead of
 	// blocks the quit. Main thread only.
 	quitting bool
@@ -104,10 +108,67 @@ func (a *App) configureEmbedLocal(prefs EmbeddingPrefs) {
 }
 
 func (a *App) onWorkspaceOpened(root string) {
+	a.stopWorkspaceWatch()
 	a.notes.Attach(root)
 	a.lsp.SetRoot(root)
 	a.chat.SetWorkspace(context.Background(), root, filepath.Join(a.userData, "index"))
-	go a.index.Attach(context.Background(), a.userData, a.emitIndexProgress)
+	a.index.Attach(context.Background(), a.userData, a.emitIndexProgress)
+	a.startWorkspaceWatch(root)
+}
+
+func (a *App) startWorkspaceWatch(root string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.watchMu.Lock()
+	a.watchCancel = cancel
+	a.watchMu.Unlock()
+	go func() {
+		stop, err := a.workspace.Watch(ctx, func(changes []FileChange) {
+			a.handleFileChanges(root, changes)
+		})
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("文件监听启动失败: %v", err)
+			}
+			cancel()
+			return
+		}
+		<-ctx.Done()
+		stop()
+	}()
+}
+
+func (a *App) stopWorkspaceWatch() {
+	a.watchMu.Lock()
+	cancel := a.watchCancel
+	a.watchCancel = nil
+	a.watchMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// handleFileChanges fans one watcher batch out to LSP, the index, and the renderer.
+func (a *App) handleFileChanges(root string, changes []FileChange) {
+	if len(changes) == 0 || a.workspace.Root() != root {
+		return
+	}
+	indexPaths := make([]string, 0, len(changes)*2)
+	for _, change := range changes {
+		switch change.Op {
+		case "remove":
+			a.lsp.Forget(change.Path)
+			indexPaths = append(indexPaths, change.Path)
+		case "rename":
+			a.lsp.Forget(change.OldPath)
+			a.lsp.DidChange(change.Path)
+			indexPaths = append(indexPaths, change.OldPath, change.Path)
+		default:
+			a.lsp.DidChange(change.Path)
+			indexPaths = append(indexPaths, change.Path)
+		}
+	}
+	a.index.NotifyChanged(indexPaths)
+	_ = workspaceChangedEvent.Broadcast(WorkspaceChanges{RootPath: root, Changes: changes})
 }
 
 func (a *App) emitIndexProgress(progress IndexProgress) {
@@ -262,6 +323,7 @@ func (a *App) registerLifecycle() {
 }
 
 func (a *App) shutdown() {
+	a.stopWorkspaceWatch()
 	a.embedMu.Lock()
 	manager := a.embedLocal
 	a.embedLocal = nil

@@ -10,6 +10,7 @@ import { NoteEditor } from "./components/notes/NoteEditor";
 import { RightPanel } from "./components/layout/RightPanel";
 import { NoticeBell, NoticeToasts } from "./components/layout/NoticeCenter";
 import { ProjectTabs } from "./components/layout/ProjectTabs";
+import { SearchResultsPanel } from "./components/search/SearchResultsPanel";
 import { SettingsPane } from "./components/settings/SettingsPane";
 import { appEvents } from "./api/bridge";
 import { isCancellationReason, isCancellationText } from "./lib/errors";
@@ -42,6 +43,8 @@ export default function App() {
   const handleStreamEvent = useApp((s) => s.handleStreamEvent);
   const handleIndexProgress = useApp((s) => s.handleIndexProgress);
   const handleDiagnosticsEvent = useApp((s) => s.handleDiagnosticsEvent);
+  const handleWorkspaceChange = useApp((s) => s.handleWorkspaceChange);
+  const refreshOpenDocs = useApp((s) => s.refreshOpenDocs);
   const refreshNotes = useApp((s) => s.refreshNotes);
   const indexProgress = useApp((s) => s.indexProgress);
   const indexDone = useApp((s) => s.indexDone);
@@ -165,10 +168,28 @@ export default function App() {
       window.guanzhao.chat.onEvent(handleStreamEvent),
       window.guanzhao.index.onProgress(handleIndexProgress),
       window.guanzhao.lsp.onDiagnostics(handleDiagnosticsEvent),
+      window.guanzhao.workspace.onChanged(handleWorkspaceChange),
       window.guanzhao.notes.onChanged(() => void refreshNotes()),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [handleStreamEvent, handleIndexProgress, handleDiagnosticsEvent, refreshNotes, openWorkspace]);
+  }, [
+    handleStreamEvent,
+    handleIndexProgress,
+    handleDiagnosticsEvent,
+    handleWorkspaceChange,
+    refreshNotes,
+    openWorkspace,
+  ]);
+
+  // Safety net for platforms/watch limits where an event can be missed: re-read the
+  // open tabs when the window regains focus.
+  useEffect(() => {
+    const onFocus = () => {
+      if (!document.hidden) refreshOpenDocs();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshOpenDocs]);
 
   const vectorPhase = indexProgress?.phase === "vector";
   const vectorBusy =
@@ -219,12 +240,17 @@ export default function App() {
         <SettingsPane onClose={() => setSettingsOpen(false)} returnFocus={settingsButtonRef} />
       )}
       <div className="layout" ref={layoutRef}>
-        <aside className="sidebar">
-          <RightPanel />
-        </aside>
-        <main className="editor-area">
-          <CodeView />
-        </main>
+        <div className="workbench">
+          <div className="workbench-main">
+            <aside className="sidebar">
+              <RightPanel />
+            </aside>
+            <main className="editor-area">
+              <CodeView />
+            </main>
+          </div>
+          <SearchResultsPanel />
+        </div>
         <div
           className="chat-resizer"
           role="separator"

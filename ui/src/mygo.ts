@@ -115,6 +115,14 @@ export interface EmbeddingTestResult {
   message: string;
 }
 
+/** FileChange is one watched-file event; paths are project-relative and slash-separated. */
+export interface FileChange {
+  op: string;
+  path: string;
+  oldPath?: string;
+  isDir: boolean;
+}
+
 export interface FileNode {
   name: string;
   path: string;
@@ -348,6 +356,29 @@ export interface TextDocument {
   truncated: boolean;
 }
 
+/**
+ * TextSearchMatch is one line hit from a project/directory keyword search. Lines and
+ * columns are zero-based so the renderer can feed them to openFileAt/reveal directly.
+ */
+export interface TextSearchMatch {
+  path: string;
+  line: number;
+  column: number;
+  text: string;
+}
+
+export interface TextSearchResult {
+  matches: TextSearchMatch[];
+  truncated: boolean;
+  files: number;
+}
+
+/** WorkspaceChanges is a coalesced batch of file events for one project root. */
+export interface WorkspaceChanges {
+  rootPath: string;
+  changes: FileChange[];
+}
+
 // ---- Services ----
 
 export const Workspace = {
@@ -359,6 +390,9 @@ export const Workspace = {
   },
   readFile(relPath: string): Promise<TextDocument> {
     return call("Workspace.ReadFile", relPath);
+  },
+  searchText(dir: string, query: string, caseSensitive: boolean, maxResults: number): Promise<TextSearchResult> {
+    return call("Workspace.SearchText", dir, query, caseSensitive, maxResults);
   },
 } as const;
 
@@ -523,4 +557,5 @@ export const events = {
   lspDiagnostics: event<string>("lsp:diagnostics"),
   notesChanged: event<boolean>("notes:changed"),
   projectOpen: event<boolean>("project:open"),
+  workspaceChanged: event<WorkspaceChanges>("workspace:changed"),
 } as const;

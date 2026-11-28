@@ -1,13 +1,13 @@
 package main
 
 import (
-	"dev.guanzhao.app/desktop/internal/mcpserver"
+	"dev.guanzhao.app/internal/mcpserver"
 	"log"
 	"os"
 
 	"github.com/egoist/mygo"
 
-	"dev.guanzhao.app/desktop/internal/app"
+	"dev.guanzhao.app/internal/app"
 )
 
 func main() {

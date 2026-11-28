@@ -4,9 +4,9 @@ package codetool
 
 import (
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/index"
-	"dev.guanzhao.app/desktop/internal/llm"
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/index"
+	"dev.guanzhao.app/internal/llm"
+	"dev.guanzhao.app/internal/workspace"
 	"os"
 	"strings"
 )

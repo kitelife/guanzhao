@@ -1,7 +1,7 @@
 package prefs
 
 import (
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/model"
 	"errors"
 	"os"
 	"path/filepath"

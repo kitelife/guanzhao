@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isCancellationReason } from "../../lib/errors";
 import { useApp } from "../../stores/app";
+import { DirTypeIcon, FileTypeIcon } from "../files/file-icons";
 
 interface OpenMenu {
   /** Directory of the clicked path segment; going back stops here */
@@ -19,23 +20,6 @@ function baseName(path: string): string {
 function parentPath(path: string): string {
   const slash = path.lastIndexOf("/");
   return slash < 0 ? "" : path.slice(0, slash);
-}
-
-function FolderIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-      <path d="M1.8 4.2a1 1 0 0 1 1-1h3l1.3 1.4h6.1a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1Z" />
-    </svg>
-  );
-}
-
-function FileIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-      <path d="M4 1.8h5l3 3v9.4H4Z" />
-      <path d="M9 1.8v3h3" />
-    </svg>
-  );
 }
 
 /**
@@ -180,7 +164,11 @@ export function FileBreadcrumb({ path }: { path: string }) {
                   }}
                 >
                   <span className="breadcrumb-entry-icon">
-                    {entry.kind === "directory" ? <FolderIcon /> : <FileIcon />}
+                    {entry.kind === "directory" ? (
+                      <DirTypeIcon name={entry.name} expanded={false} />
+                    ) : (
+                      <FileTypeIcon name={entry.name} />
+                    )}
                   </span>
                   <span className="breadcrumb-entry-name">{entry.name}</span>
                   {entry.kind === "directory" && <span className="breadcrumb-entry-arrow">›</span>}

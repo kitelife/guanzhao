@@ -1,8 +1,8 @@
 package index
 
 import (
-	"dev.guanzhao.app/desktop/internal/embedding"
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/embedding"
+	"dev.guanzhao.app/internal/model"
 	"encoding/binary"
 	"math"
 	"sort"

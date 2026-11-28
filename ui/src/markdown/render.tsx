@@ -13,6 +13,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MarkdownCode, MarkdownPre } from "./embeds";
 import { protectMath, remarkMath } from "./math-plugin";
+import { protectCjkStrong, remarkStripCjkMarkers } from "./emphasis-plugin";
 import { remarkSvg } from "./svg-plugin";
 import { useApp } from "../stores/app";
 
@@ -60,9 +61,10 @@ function linkifyRefs(markdown: string): string {
 
 export function renderWithRefs(content: string) {
   const { markdown, math } = protectMath(content);
+  const prepared = protectCjkStrong(markdown);
   return (
     <Markdown
-      remarkPlugins={[remarkGfm, [remarkMath, math], remarkSvg]}
+      remarkPlugins={[remarkGfm, [remarkMath, math], remarkSvg, remarkStripCjkMarkers]}
       urlTransform={(url) => (SAFE_URL.test(url) ? url : "")}
       components={{
         code: MarkdownCode,
@@ -95,7 +97,7 @@ export function renderWithRefs(content: string) {
         },
       }}
     >
-      {linkifyRefs(markdown)}
+      {linkifyRefs(prepared)}
     </Markdown>
   );
 }

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"dev.guanzhao.app/desktop/internal/index"
-	"dev.guanzhao.app/desktop/internal/notes"
-	"dev.guanzhao.app/desktop/internal/prefs"
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/index"
+	"dev.guanzhao.app/internal/notes"
+	"dev.guanzhao.app/internal/prefs"
+	"dev.guanzhao.app/internal/workspace"
 )
 
 func strPtr(v string) *string { return &v }

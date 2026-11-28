@@ -36,6 +36,40 @@ export const TextDocumentSchema = z.object({
 });
 export type TextDocument = z.infer<typeof TextDocumentSchema>;
 
+/** One line hit from a keyword search over the project or a directory. */
+export interface TextSearchMatch {
+  /** Project-relative path */
+  path: string;
+  /** 0-based line number */
+  line: number;
+  /** 0-based column of the first match on the line */
+  column: number;
+  /** Full line text (without line terminator) */
+  text: string;
+}
+
+export interface TextSearchResult {
+  matches: TextSearchMatch[];
+  /** True when the result hit the max-results or scanned-file limit */
+  truncated: boolean;
+  /** Number of text files scanned */
+  files: number;
+}
+
+/** One watched-file event; paths are project-relative and slash-separated. */
+export interface FileChange {
+  op: "create" | "write" | "remove" | "rename";
+  path: string;
+  oldPath?: string;
+  isDir: boolean;
+}
+
+/** A coalesced batch of file events for one project root. */
+export interface WorkspaceChanges {
+  rootPath: string;
+  changes: FileChange[];
+}
+
 // ---------------------------------------------------------------- Symbols (outline)
 
 export const SymbolKindSchema = z.enum([
@@ -455,6 +489,15 @@ export interface WorkspaceApi {
   open(dir?: string): Promise<{ rootPath: string; name: string }>;
   getTree(relPath: string, depth?: number): Promise<FileNode[]>;
   readFile(relPath: string): Promise<TextDocument>;
+  /** Literal keyword search under dir (project root when dir is empty). */
+  searchText(
+    dir: string,
+    query: string,
+    caseSensitive: boolean,
+    maxResults: number,
+  ): Promise<TextSearchResult>;
+  /** Batched file-system changes under the active project root. */
+  onChanged(cb: (batch: WorkspaceChanges) => void): () => void;
 }
 
 /** One project's saved reading session: tabs in open order, active tab and scroll offsets. */

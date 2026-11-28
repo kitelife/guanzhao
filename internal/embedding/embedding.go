@@ -2,7 +2,7 @@ package embedding
 
 import (
 	"bytes"
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/model"
 	"encoding/json"
 	"errors"
 	"fmt"

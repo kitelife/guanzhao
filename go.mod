@@ -1,4 +1,4 @@
-module dev.guanzhao.app/desktop
+module dev.guanzhao.app
 
 go 1.27.3
 

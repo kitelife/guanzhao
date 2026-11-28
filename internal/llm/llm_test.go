@@ -3,7 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/model"
+	"dev.guanzhao.app/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"

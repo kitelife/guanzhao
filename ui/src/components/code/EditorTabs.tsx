@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef } from "react";
 import { useApp } from "../../stores/app";
+import { FileTypeIcon } from "../files/file-icons";
 
 function baseName(path: string): string {
   const slash = path.lastIndexOf("/");
@@ -58,6 +59,7 @@ export function EditorTabs() {
               title={doc.path}
               onClick={() => void openFile(doc.path)}
             >
+              <FileTypeIcon name={name} language={doc.language} size={13} />
               <span className="editor-tab-name">{name}</span>
             </button>
             <button

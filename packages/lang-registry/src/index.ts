@@ -166,6 +166,47 @@ export const LANGUAGES: LanguageEntry[] = [
     monacoId: "json",
     symbolScopes: false,
   },
+  {
+    id: "css",
+    displayName: "CSS",
+    extensions: [".css"],
+    treesitterGrammar: "css",
+    monacoId: "css",
+    symbolScopes: false,
+  },
+  {
+    id: "scss",
+    displayName: "SCSS",
+    extensions: [".scss", ".sass"],
+    // No scss grammar in tree-sitter-wasms; the css grammar is used as a best-effort stand-in.
+    treesitterGrammar: "css",
+    monacoId: "scss",
+    symbolScopes: false,
+  },
+  {
+    id: "less",
+    displayName: "Less",
+    extensions: [".less"],
+    treesitterGrammar: "css",
+    monacoId: "less",
+    symbolScopes: false,
+  },
+  {
+    id: "html",
+    displayName: "HTML",
+    extensions: [".html", ".htm"],
+    treesitterGrammar: "html",
+    monacoId: "html",
+    symbolScopes: false,
+  },
+  {
+    id: "yaml",
+    displayName: "YAML",
+    extensions: [".yaml", ".yml"],
+    treesitterGrammar: "yaml",
+    monacoId: "yaml",
+    symbolScopes: false,
+  },
 ];
 
 const byExtension = new Map<string, LanguageEntry>();

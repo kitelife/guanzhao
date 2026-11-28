@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"dev.guanzhao.app/desktop/internal/index"
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/index"
+	"dev.guanzhao.app/internal/workspace"
 )
 
 func TestMCPReadsAppSnapshot(t *testing.T) {

@@ -30,6 +30,35 @@ type TextDocument struct {
 	Truncated bool   `json:"truncated"`
 }
 
+// FileChange is one watched-file event; paths are project-relative and slash-separated.
+type FileChange struct {
+	Op      string `json:"op"`
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath,omitempty"`
+	IsDir   bool   `json:"isDir"`
+}
+
+// WorkspaceChanges is a coalesced batch of file events for one project root.
+type WorkspaceChanges struct {
+	RootPath string       `json:"rootPath"`
+	Changes  []FileChange `json:"changes"`
+}
+
+// TextSearchMatch is one line hit from a project/directory keyword search. Lines and
+// columns are zero-based so the renderer can feed them to openFileAt/reveal directly.
+type TextSearchMatch struct {
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	Column int    `json:"column"`
+	Text   string `json:"text"`
+}
+
+type TextSearchResult struct {
+	Matches   []TextSearchMatch `json:"matches"`
+	Truncated bool              `json:"truncated"`
+	Files     int               `json:"files"`
+}
+
 // ReadingProjectState is one project's saved reading session: open editor tabs in tab
 // order, the active tab, and each tab's scroll offset.
 type ReadingProjectState struct {

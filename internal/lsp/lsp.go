@@ -4,12 +4,12 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha1"
+	"dev.guanzhao.app/internal/model"
+	"dev.guanzhao.app/internal/symbols"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"dev.guanzhao.app/desktop/internal/model"
-	"dev.guanzhao.app/desktop/internal/symbols"
 	"io"
 	"net/url"
 	"os"
@@ -129,6 +129,12 @@ func (c *lspConn) markDead() {
 	}
 }
 
+func (c *lspConn) isDead() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dead
+}
+
 func (c *lspConn) write(msg map[string]any) error {
 	c.mu.Lock()
 	if c.dead {
@@ -187,6 +193,7 @@ func (c *lspConn) close() {
 
 // lspSession is the session for a single language server process.
 type lspSession struct {
+	mu         sync.Mutex
 	languageID string
 	conn       *lspConn
 	root       string
@@ -222,6 +229,8 @@ func (s *lspSession) ensureOpen(relPath, text string) string {
 	uri := pathToURI(abs)
 	sum := sha1.Sum([]byte(text))
 	digest := hex.EncodeToString(sum[:])
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	doc, ok := s.opened[uri]
 	if !ok {
 		_ = s.conn.notify("textDocument/didOpen", map[string]any{
@@ -242,11 +251,40 @@ func (s *lspSession) ensureOpen(relPath, text string) string {
 	return uri
 }
 
+func (s *lspSession) isOpen(relPath string) bool {
+	uri := pathToURI(filepath.Join(s.root, filepath.FromSlash(relPath)))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.opened[uri]
+	return ok
+}
+
+// closeDoc sends didClose and forgets the document. It reports whether the document was
+// actually open, so callers do not notify the server about files it never saw.
+func (s *lspSession) closeDoc(relPath string) bool {
+	uri := pathToURI(filepath.Join(s.root, filepath.FromSlash(relPath)))
+	s.mu.Lock()
+	_, ok := s.opened[uri]
+	if ok {
+		delete(s.opened, uri)
+	}
+	s.mu.Unlock()
+	if ok {
+		_ = s.conn.notify("textDocument/didClose", map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+		})
+	}
+	return ok
+}
+
 func (s *lspSession) settleDelay() {
+	s.mu.Lock()
 	if s.settled {
+		s.mu.Unlock()
 		return
 	}
 	s.settled = true
+	s.mu.Unlock()
 	// Servers such as tsserver scan the workspace asynchronously after startup
 	// to build the module graph.
 	time.Sleep(1200 * time.Millisecond)
@@ -474,7 +512,7 @@ func (l *Lsp) ensureSession(ctx context.Context, relPath string) (*lspSession, e
 	}
 	l.janitorOnce.Do(func() { go l.janitor() })
 	l.mu.Lock()
-	if existing := l.sessions[entry.ID]; existing != nil && !existing.conn.dead {
+	if existing := l.sessions[entry.ID]; existing != nil && !existing.conn.isDead() {
 		existing.lastUsed = time.Now()
 		l.mu.Unlock()
 		return existing, nil
@@ -585,6 +623,12 @@ func (l *Lsp) handleNotification(session *lspSession, method string, params json
 		})
 	}
 	l.mu.Lock()
+	// A late publish from a server belonging to the previous project must not leak
+	// diagnostics (with old relative paths) into the new project's index.
+	if l.sessions[session.languageID] != session {
+		l.mu.Unlock()
+		return
+	}
 	l.diagnostics[relPath] = list
 	emit := l.emit
 	l.mu.Unlock()
@@ -612,7 +656,7 @@ func (l *Lsp) Hover(ctx context.Context, relPath string, pos model.Position) (*m
 	if err != nil || session == nil {
 		return nil, nil
 	}
-	doc, err := fileForLSP(relPath, l.root)
+	doc, err := fileForLSP(relPath, session.root)
 	if err != nil {
 		return nil, nil
 	}
@@ -624,7 +668,7 @@ func (l *Lsp) Definition(ctx context.Context, relPath string, pos model.Position
 	if err != nil || session == nil {
 		return []model.LocationRef{}, nil
 	}
-	doc, err := fileForLSP(relPath, l.root)
+	doc, err := fileForLSP(relPath, session.root)
 	if err != nil {
 		return []model.LocationRef{}, nil
 	}
@@ -658,7 +702,7 @@ func (l *Lsp) References(ctx context.Context, relPath string, pos model.Position
 	if err != nil || session == nil {
 		return []model.LocationRef{}, nil
 	}
-	doc, err := fileForLSP(relPath, l.root)
+	doc, err := fileForLSP(relPath, session.root)
 	if err != nil {
 		return []model.LocationRef{}, nil
 	}
@@ -669,6 +713,63 @@ func (l *Lsp) References(ctx context.Context, relPath string, pos model.Position
 		return []model.LocationRef{}, nil
 	}
 	return refs, nil
+}
+
+// DidChange pushes the latest on-disk text to an already-running server for a document
+// the user has open. It never starts a server: files the language service has not seen
+// yet are opened lazily by the next hover/definition request.
+func (l *Lsp) DidChange(relPath string) {
+	entry := symbols.LanguageByPath(relPath)
+	if entry == nil {
+		return
+	}
+	l.mu.Lock()
+	session := l.sessions[entry.ID]
+	root := l.root
+	l.mu.Unlock()
+	if session == nil || !session.isOpen(relPath) {
+		return
+	}
+	text, err := fileForLSP(relPath, root)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	current := l.sessions[entry.ID] == session
+	l.mu.Unlock()
+	if !current {
+		return
+	}
+	session.ensureOpen(relPath, text)
+}
+
+// Forget closes a document in the language server and drops its cached diagnostics.
+func (l *Lsp) Forget(relPath string) {
+	entry := symbols.LanguageByPath(relPath)
+	var session *lspSession
+	l.mu.Lock()
+	root := l.root
+	if entry != nil {
+		session = l.sessions[entry.ID]
+	}
+	l.mu.Unlock()
+	if session != nil {
+		session.closeDoc(relPath)
+	}
+	l.mu.Lock()
+	// The project may have switched while the event was in flight; its diagnostics
+	// belong to a different root and must not be deleted.
+	if root != l.root {
+		l.mu.Unlock()
+		return
+	}
+	_, had := l.diagnostics[relPath]
+	delete(l.diagnostics, relPath)
+	emit := l.emit
+	l.mu.Unlock()
+	if had && emit != nil {
+		emit(relPath)
+	}
 }
 
 func (l *Lsp) Diagnostics(relPath string) []model.DiagnosticInfo {
@@ -696,7 +797,7 @@ func (l *Lsp) Status() map[string]bool {
 	defer l.mu.Unlock()
 	out := map[string]bool{}
 	for id, session := range l.sessions {
-		out[id] = !session.conn.dead
+		out[id] = !session.conn.isDead()
 	}
 	return out
 }

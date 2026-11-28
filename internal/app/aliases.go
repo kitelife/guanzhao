@@ -6,29 +6,33 @@ package app
 // TypeScript names, stable.
 
 import (
-	"dev.guanzhao.app/desktop/internal/embedding"
-	"dev.guanzhao.app/desktop/internal/fonts"
-	"dev.guanzhao.app/desktop/internal/index"
-	"dev.guanzhao.app/desktop/internal/llm"
-	"dev.guanzhao.app/desktop/internal/lsp"
-	"dev.guanzhao.app/desktop/internal/model"
-	"dev.guanzhao.app/desktop/internal/notes"
-	"dev.guanzhao.app/desktop/internal/prefs"
-	"dev.guanzhao.app/desktop/internal/workspace"
+	"dev.guanzhao.app/internal/embedding"
+	"dev.guanzhao.app/internal/fonts"
+	"dev.guanzhao.app/internal/index"
+	"dev.guanzhao.app/internal/llm"
+	"dev.guanzhao.app/internal/lsp"
+	"dev.guanzhao.app/internal/model"
+	"dev.guanzhao.app/internal/notes"
+	"dev.guanzhao.app/internal/prefs"
+	"dev.guanzhao.app/internal/workspace"
 )
 
 type (
-	Position        = model.Position
-	Range           = model.Range
-	FileNode        = model.FileNode
-	TextDocument    = model.TextDocument
-	SymbolNode      = model.SymbolNode
-	IndexProgress   = model.IndexProgress
-	IndexStats      = model.IndexStats
-	NoteAnchor      = model.NoteAnchor
-	CodeNote        = model.CodeNote
-	NoteCreateInput = model.NoteCreateInput
-	NoteUpdateInput = model.NoteUpdateInput
+	Position         = model.Position
+	Range            = model.Range
+	FileNode         = model.FileNode
+	TextDocument     = model.TextDocument
+	FileChange       = model.FileChange
+	WorkspaceChanges = model.WorkspaceChanges
+	TextSearchMatch  = model.TextSearchMatch
+	TextSearchResult = model.TextSearchResult
+	SymbolNode       = model.SymbolNode
+	IndexProgress    = model.IndexProgress
+	IndexStats       = model.IndexStats
+	NoteAnchor       = model.NoteAnchor
+	CodeNote         = model.CodeNote
+	NoteCreateInput  = model.NoteCreateInput
+	NoteUpdateInput  = model.NoteUpdateInput
 
 	AskScope        = model.AskScope
 	AskRequest      = model.AskRequest

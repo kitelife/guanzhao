@@ -6,9 +6,9 @@ package app
 
 import (
 	"context"
-	"dev.guanzhao.app/desktop/internal/codetool"
-	"dev.guanzhao.app/desktop/internal/ids"
-	"dev.guanzhao.app/desktop/internal/llm"
+	"dev.guanzhao.app/internal/codetool"
+	"dev.guanzhao.app/internal/ids"
+	"dev.guanzhao.app/internal/llm"
 	"encoding/json"
 	"errors"
 	"fmt"

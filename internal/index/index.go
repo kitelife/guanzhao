@@ -3,12 +3,12 @@ package index
 import (
 	"context"
 	"crypto/sha1"
+	"dev.guanzhao.app/internal/embedding"
+	"dev.guanzhao.app/internal/model"
+	"dev.guanzhao.app/internal/symbols"
+	"dev.guanzhao.app/internal/workspace"
 	"encoding/hex"
 	"encoding/json"
-	"dev.guanzhao.app/desktop/internal/embedding"
-	"dev.guanzhao.app/desktop/internal/model"
-	"dev.guanzhao.app/desktop/internal/symbols"
-	"dev.guanzhao.app/desktop/internal/workspace"
 	"os"
 	"path/filepath"
 	"sort"
@@ -77,10 +77,9 @@ type SearchHit struct {
 // Index is the service for the symbol table, code chunks, inverted retrieval, and vector
 // retrieval.
 type Index struct {
-	mu       sync.RWMutex
-	ws       *workspace.Workspace
-	userData string
-	path     string
+	mu   sync.RWMutex
+	ws   *workspace.Workspace
+	path string
 
 	files   map[string]indexFile
 	symbols map[string]Symbol
@@ -99,9 +98,9 @@ type Index struct {
 	vectors  *vectorCache
 	embedder embedding.EmbeddingProvider
 
-	stopWatch func()
-	cancel    context.CancelFunc
-	gen       int
+	onProgress func(model.IndexProgress)
+	cancel     context.CancelFunc
+	gen        int
 
 	changeTimer *time.Timer
 	saveTimer   *time.Timer
@@ -150,52 +149,33 @@ func (x *Index) SetEmbedder(p embedding.EmbeddingProvider) {
 	x.mu.Unlock()
 }
 
-func (x *Index) indexDir() string {
-	if x.userData == "" {
-		return ""
-	}
-	return filepath.Join(x.userData, "index")
-}
-
-// Attach opens a workspace: load snapshot -> full build -> attach watcher -> background
-// vector backfill.
+// Attach opens a workspace: load snapshot -> full build -> background vector backfill.
 func (x *Index) Attach(ctx context.Context, userData string, onProgress func(model.IndexProgress)) {
 	x.Close()
 	root := x.ws.Root()
 	if root == "" {
 		return
 	}
-	x.userData = userData
 	sum := sha1.Sum([]byte(root))
-	dir := x.indexDir()
-	if dir != "" {
+	path := ""
+	if userData != "" {
+		dir := filepath.Join(userData, "index")
 		_ = os.MkdirAll(dir, 0o755)
-		x.path = filepath.Join(dir, hex.EncodeToString(sum[:])[:16]+".json")
-	} else {
-		x.path = ""
+		path = filepath.Join(dir, hex.EncodeToString(sum[:])[:16]+".json")
 	}
+	buildCtx, cancel := context.WithCancel(ctx)
 	x.mu.Lock()
+	x.path = path
 	x.loadSnapshotLocked()
 	x.building = true
 	x.revision++
+	x.onProgress = onProgress
+	x.cancel = cancel
 	gen := x.gen
 	x.mu.Unlock()
 
-	buildCtx, cancel := context.WithCancel(ctx)
-	x.cancel = cancel
 	go func() {
 		x.runBuild(buildCtx, gen, onProgress)
-		if buildCtx.Err() != nil {
-			return
-		}
-		stop, err := x.ws.WatchSources(buildCtx, func(rel string) {
-			x.enqueueChange(rel, onProgress)
-		})
-		if err == nil {
-			x.mu.Lock()
-			x.stopWatch = stop
-			x.mu.Unlock()
-		}
 	}()
 }
 
@@ -203,11 +183,17 @@ func (x *Index) runBuild(ctx context.Context, gen int, onProgress func(model.Ind
 	files, err := x.ws.ListSourceFiles(50_000)
 	if err != nil {
 		x.mu.Lock()
-		if gen == x.gen {
+		current := gen == x.gen
+		if current {
 			x.building = false
+			if len(x.pending) > 0 {
+				x.armChangeTimerLocked()
+			}
 		}
 		x.mu.Unlock()
-		onProgress(model.IndexProgress{Error: err.Error()})
+		if current {
+			onProgress(model.IndexProgress{Error: err.Error()})
+		}
 		return
 	}
 	known := map[string]indexFile{}
@@ -240,21 +226,30 @@ func (x *Index) runBuild(ctx context.Context, gen int, onProgress func(model.Ind
 	removed := 0
 	for path := range known {
 		if !present[path] {
-			x.removeFile(path)
-			removed++
+			if x.removeFileGen(path, gen) {
+				removed++
+			}
 		}
 	}
 	x.mu.Lock()
-	if gen == x.gen {
+	current := gen == x.gen
+	if current {
 		x.building = false
+		// Changes that arrived during the build were held back; apply them now.
+		if len(x.pending) > 0 {
+			x.armChangeTimerLocked()
+		}
+		x.saveLocked()
 	}
-	x.saveLocked()
 	x.mu.Unlock()
-	current := ""
-	if removed > 0 || failed > 0 {
-		current = "已清理 " + itoa(removed) + " 个失效文件，跳过 " + itoa(failed) + " 个失败文件"
+	if !current {
+		return
 	}
-	onProgress(model.IndexProgress{Done: done, Total: len(files), Current: current, Skipped: skipped, Phase: "lexical"})
+	currentLabel := ""
+	if removed > 0 || failed > 0 {
+		currentLabel = "已清理 " + itoa(removed) + " 个失效文件，跳过 " + itoa(failed) + " 个失败文件"
+	}
+	onProgress(model.IndexProgress{Done: done, Total: len(files), Current: currentLabel, Skipped: skipped, Phase: "lexical"})
 	x.buildVectors(gen, onProgress)
 }
 
@@ -269,16 +264,16 @@ func (x *Index) RebuildFile(relPath string, mtime, size int64) error {
 func (x *Index) rebuildFileGen(relPath string, mtime, size int64, gen int) error {
 	entry := symbols.LanguageByPath(relPath)
 	if entry == nil {
-		x.removeFile(relPath)
+		x.removeFileGen(relPath, gen)
 		return nil
 	}
 	if size > maxIndexBytes {
-		x.removeFile(relPath)
+		x.removeFileGen(relPath, gen)
 		return nil
 	}
 	doc, err := x.ws.ReadFile(relPath)
 	if err != nil {
-		x.removeFile(relPath)
+		x.removeFileGen(relPath, gen)
 		return err
 	}
 	text := doc.Text
@@ -405,11 +400,17 @@ func (x *Index) bumpLocked(token string, id int64, weight int) {
 	bucket[id] += weight
 }
 
-func (x *Index) removeFile(relPath string) {
+// removeFileGen removes a file only when its build generation is still current, so a
+// flush or build that lost the race with a project switch cannot mutate the new index.
+func (x *Index) removeFileGen(relPath string, gen int) bool {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if gen != x.gen {
+		return false
+	}
 	x.removeFileLocked(relPath)
 	x.revision++
+	return true
 }
 
 func (x *Index) removeFileLocked(relPath string) {
@@ -452,25 +453,50 @@ func (x *Index) dropChunkLocked(id int64, chunk *indexChunk) {
 	delete(x.chunks, id)
 }
 
-// enqueueChange coalesces multiple file events in a short window (editor saves and
-// git checkout often fire in bursts).
-func (x *Index) enqueueChange(relPath string, onProgress func(model.IndexProgress)) {
+// NotifyChanged feeds external file events into the incremental rebuild queue. Changes
+// that arrive while the initial build is running stay queued until it finishes.
+func (x *Index) NotifyChanged(paths []string) {
 	x.mu.Lock()
+	if x.onProgress == nil {
+		// No workspace is attached (initial state or after shutdown).
+		x.mu.Unlock()
+		return
+	}
 	if x.pending == nil {
 		x.pending = map[string]bool{}
 	}
-	x.pending[relPath] = true
-	if x.changeTimer != nil {
-		x.changeTimer.Stop()
+	for _, relPath := range paths {
+		if relPath != "" && symbols.LanguageByPath(relPath) != nil {
+			x.pending[relPath] = true
+		}
 	}
-	x.changeTimer = time.AfterFunc(changeDebounce, func() {
-		x.flushChanges(onProgress)
-	})
+	if len(x.pending) > 0 {
+		x.armChangeTimerLocked()
+	}
 	x.mu.Unlock()
 }
 
-func (x *Index) flushChanges(onProgress func(model.IndexProgress)) {
+func (x *Index) armChangeTimerLocked() {
+	if x.changeTimer != nil {
+		x.changeTimer.Stop()
+	}
+	x.changeTimer = time.AfterFunc(changeDebounce, x.flushChanges)
+}
+
+// flushChanges coalesces multiple file events in a short window (editor saves and
+// git checkout often fire in bursts).
+func (x *Index) flushChanges() {
 	x.mu.Lock()
+	if x.building {
+		x.mu.Unlock()
+		return
+	}
+	onProgress := x.onProgress
+	if onProgress == nil {
+		x.mu.Unlock()
+		return
+	}
+	gen := x.gen
 	paths := make([]string, 0, len(x.pending))
 	for path := range x.pending {
 		paths = append(paths, path)
@@ -481,11 +507,12 @@ func (x *Index) flushChanges(onProgress func(model.IndexProgress)) {
 	for _, relPath := range paths {
 		meta := x.ws.FileMeta(relPath)
 		if !meta.Exists || symbols.LanguageByPath(relPath) == nil {
-			x.removeFile(relPath)
-			updated++
+			if x.removeFileGen(relPath, gen) {
+				updated++
+			}
 			continue
 		}
-		if err := x.RebuildFile(relPath, meta.Mtime, meta.Size); err != nil {
+		if err := x.rebuildFileGen(relPath, meta.Mtime, meta.Size, gen); err != nil {
 			continue
 		}
 		updated++
@@ -493,10 +520,14 @@ func (x *Index) flushChanges(onProgress func(model.IndexProgress)) {
 	if updated == 0 {
 		return
 	}
-	onProgress(model.IndexProgress{Done: updated, Total: updated, Current: "已增量更新 " + itoa(updated) + " 个文件", Phase: "lexical"})
 	x.mu.Lock()
+	if gen != x.gen {
+		x.mu.Unlock()
+		return
+	}
 	x.scheduleSaveLocked()
 	x.mu.Unlock()
+	onProgress(model.IndexProgress{Done: updated, Total: updated, Current: "已增量更新 " + itoa(updated) + " 个文件", Phase: "lexical"})
 	x.scheduleVectors()
 }
 
@@ -504,9 +535,13 @@ func (x *Index) scheduleSaveLocked() {
 	if x.saveTimer != nil {
 		x.saveTimer.Stop()
 	}
+	gen := x.gen
 	x.saveTimer = time.AfterFunc(3*time.Second, func() {
 		x.mu.Lock()
-		x.saveLocked()
+		// A project switch invalidates a pending snapshot of the previous index.
+		if gen == x.gen {
+			x.saveLocked()
+		}
 		x.mu.Unlock()
 	})
 }
@@ -615,17 +650,13 @@ func (x *Index) Rebuild(onProgress func(model.IndexProgress)) {
 	x.runBuild(context.Background(), gen, onProgress)
 }
 
-// Close stops watching/building and persists to disk.
+// Close stops building and persists to disk.
 func (x *Index) Close() {
 	x.mu.Lock()
 	x.gen++
 	if x.cancel != nil {
 		x.cancel()
 		x.cancel = nil
-	}
-	if x.stopWatch != nil {
-		x.stopWatch()
-		x.stopWatch = nil
 	}
 	if x.changeTimer != nil {
 		x.changeTimer.Stop()
@@ -635,6 +666,7 @@ func (x *Index) Close() {
 		x.saveTimer.Stop()
 		x.saveTimer = nil
 	}
+	x.onProgress = nil
 	x.saveLocked()
 	x.building = false
 	x.buildingVectors = false

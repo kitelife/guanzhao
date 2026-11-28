@@ -38,6 +38,11 @@ var Languages = []LanguageEntry{
 	{"swift", "Swift", []string{".swift"}, "swift", "swift", &LspConfig{"sourcekit-lsp", nil}, true},
 	{"markdown", "Markdown", []string{".md", ".markdown"}, "markdown", "markdown", nil, false},
 	{"json", "JSON", []string{".json"}, "json", "json", nil, false},
+	{"css", "CSS", []string{".css"}, "css", "css", nil, false},
+	{"scss", "SCSS", []string{".scss", ".sass"}, "css", "scss", nil, false},
+	{"less", "Less", []string{".less"}, "css", "less", nil, false},
+	{"html", "HTML", []string{".html", ".htm"}, "html", "html", nil, false},
+	{"yaml", "YAML", []string{".yaml", ".yml"}, "yaml", "yaml", nil, false},
 }
 
 var languageByExt = func() map[string]*LanguageEntry {

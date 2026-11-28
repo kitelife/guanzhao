@@ -2,9 +2,9 @@ package workspace
 
 import (
 	"context"
+	"dev.guanzhao.app/internal/model"
+	"dev.guanzhao.app/internal/symbols"
 	"errors"
-	"dev.guanzhao.app/desktop/internal/model"
-	"dev.guanzhao.app/desktop/internal/symbols"
 	"io"
 	"os"
 	"path"
@@ -268,9 +268,9 @@ func (w *Workspace) ListSourceFiles(cap int) ([]SourceFile, error) {
 	return out, nil
 }
 
-// WatchSources watches source changes (mygo native file watcher); the callback reports
-// relative paths only.
-func (w *Workspace) WatchSources(ctx context.Context, onChange func(rel string)) (func(), error) {
+// Watch reports every create/write/remove/rename under the project root, including
+// directories and non-source files. The batch is already debounced by the native watcher.
+func (w *Workspace) Watch(ctx context.Context, onChange func([]model.FileChange)) (func(), error) {
 	root := w.Root()
 	if root == "" {
 		return func() {}, nil
@@ -300,12 +300,10 @@ func (w *Workspace) WatchSources(ctx context.Context, onChange func(rel string))
 			if err != nil {
 				return
 			}
+			changes := make([]model.FileChange, 0, len(events))
 			for _, ev := range events {
-				rel := ev.Path
+				rel := path.Clean(ev.Path)
 				if rel == "." || rel == "" {
-					continue
-				}
-				if ev.IsDir {
 					continue
 				}
 				if strings.HasSuffix(rel, ".gitignore") {
@@ -314,12 +312,20 @@ func (w *Workspace) WatchSources(ctx context.Context, onChange func(rel string))
 						w.ignore = NewIgnoreMatcher(string(data))
 						w.mu.Unlock()
 					}
-					continue
 				}
-				if symbols.LanguageByPath(rel) == nil {
-					continue
+				oldPath := ""
+				if ev.OldPath != "" {
+					oldPath = path.Clean(ev.OldPath)
 				}
-				onChange(path.Clean(rel))
+				changes = append(changes, model.FileChange{
+					Op:      string(ev.Op),
+					Path:    rel,
+					OldPath: oldPath,
+					IsDir:   ev.IsDir,
+				})
+			}
+			if len(changes) > 0 {
+				onChange(changes)
 			}
 		}
 	}()
