@@ -15,7 +15,8 @@ import type { ReplayMessage, SessionMeta, SessionReplay } from "@guanzhao/protoc
 import { renderWithRefs } from "../../markdown/render";
 import { useApp } from "../../stores/app";
 import { ChatMessageView } from "./ChatMessageView";
-import { describeAutoScope } from "../../lib/ask-scope";
+import { ScopeChip } from "./ScopeChip";
+import { anchorFromScopeJson, describeAutoScope } from "../../lib/ask-scope";
 
 const SUGGESTIONS = [
   "这段代码做了什么？",
@@ -77,9 +78,13 @@ function ReplayMessageView({ m }: { m: ReplayMessage }) {
       </div>
     );
   }
+  const anchor = m.role === "user" ? anchorFromScopeJson(m.scopeJson) : null;
   return (
     <div className={`msg msg-replay msg-${m.role}`}>
       <div className="msg-role">
+        {anchor && (
+          <ScopeChip path={anchor.path} startLine={anchor.startLine} endLine={anchor.endLine} />
+        )}
         {m.role === "user" ? "你" : "AI"}
         {m.model && <span className="msg-model">{m.model}</span>}
       </div>
@@ -186,6 +191,7 @@ export function ChatPanel() {
             id: m.id,
             role: m.role === "user" ? "user" : "assistant",
             content: m.content,
+            scopeJson: m.scopeJson,
             timestamp: m.createdAt,
           })),
         },
@@ -330,11 +336,25 @@ export function ChatPanel() {
                 className="ghost"
                 title="恢复该会话的 pi 上下文并继续提问"
                 onClick={() => {
-                  const live = viewing.replay.messages.flatMap((m) =>
-                    (m.role === "user" || m.role === "assistant") && m.content.trim()
-                      ? [{ role: m.role as "user" | "assistant", content: m.content }]
-                      : [],
-                  );
+                  const live = viewing.replay.messages.flatMap((m) => {
+                    if ((m.role !== "user" && m.role !== "assistant") || !m.content.trim()) {
+                      return [];
+                    }
+                    const anchor = m.role === "user" ? anchorFromScopeJson(m.scopeJson) : null;
+                    return [
+                      {
+                        role: m.role,
+                        content: m.content,
+                        anchor: anchor
+                          ? {
+                              path: anchor.path,
+                              startLine: anchor.startLine,
+                              endLine: anchor.endLine ?? anchor.startLine,
+                            }
+                          : undefined,
+                      },
+                    ];
+                  });
                   resumeSession(viewing.session.id, live);
                   setFollowUp(null);
                   setViewing(null);

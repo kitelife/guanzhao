@@ -62,7 +62,11 @@ func TestChatAskWithFakeProvider(t *testing.T) {
 		}
 	})
 	result, err := chat.Ask(context.Background(), AskRequest{
-		Scope: AskScope{Type: "file", Path: "a.ts"}, Question: "项目里有什么？",
+		Scope: AskScope{
+			Type: "block", Path: "a.ts",
+			Range: &Range{Start: Position{Line: 0}, End: Position{Line: 1}},
+		},
+		Question: "项目里有什么？",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +106,10 @@ func TestChatAskWithFakeProvider(t *testing.T) {
 	}
 	if replay.Messages[len(replay.Messages)-1].Content != "最终答案" {
 		t.Fatalf("last replay message = %+v", replay.Messages[len(replay.Messages)-1])
+	}
+	scope := replay.Messages[0].ScopeJSON
+	if scope == nil || !strings.Contains(*scope, `"block"`) {
+		t.Fatalf("replay lost the ask scope: %+v", replay.Messages[0])
 	}
 	if requests != 2 {
 		t.Fatalf("requests = %d", requests)

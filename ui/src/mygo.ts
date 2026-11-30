@@ -303,6 +303,7 @@ export interface ReplayMessage {
   toolName?: string;
   isError?: boolean;
   model?: string;
+  scopeJson?: string | null;
   timestamp: number;
 }
 

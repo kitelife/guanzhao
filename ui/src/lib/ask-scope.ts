@@ -1,4 +1,30 @@
-import type { Range, SymbolNode, TextDocument } from "@guanzhao/protocol";
+import type { AskScope, Range, SymbolNode, TextDocument } from "@guanzhao/protocol";
+
+/** Code location restored from a persisted ask scope; `endLine` is absent when no range is known. */
+export interface ScopeAnchor {
+  path: string;
+  startLine: number;
+  endLine?: number;
+}
+
+/** Rebuild a code anchor from the ask scope saved with a history message. */
+export function anchorFromScopeJson(scopeJson?: string | null): ScopeAnchor | null {
+  if (!scopeJson) return null;
+  let scope: AskScope;
+  try {
+    scope = JSON.parse(scopeJson) as AskScope;
+  } catch {
+    return null;
+  }
+  if (!scope || scope.type === "project") return null;
+  const range = "range" in scope ? scope.range : undefined;
+  if (!range) return { path: scope.path, startLine: 0 };
+  return {
+    path: scope.path,
+    startLine: range.start.line,
+    endLine: range.end.line,
+  };
+}
 
 export interface AutoScopePreview {
   kind: "selection" | "symbol" | "file" | "none";

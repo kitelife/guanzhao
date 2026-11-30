@@ -8,8 +8,8 @@
  */
 import { useEffect, useState } from "react";
 import { renderWithRefs } from "../../markdown/render";
-import { useApp } from "../../stores/app";
 import type { ChatMessage, ChatToolRun } from "../../stores/app";
+import { ScopeChip } from "./ScopeChip";
 
 const TOOL_LABELS: Record<string, string> = {
   search_code: "检索代码",
@@ -41,19 +41,6 @@ function useNow(active: boolean): number {
 function fmtDuration(ms: number): string {
   const seconds = Math.max(0, ms) / 1000;
   return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
-}
-
-function baseName(path: string): string {
-  const idx = path.lastIndexOf("/");
-  return idx >= 0 ? path.slice(idx + 1) : path;
-}
-
-function scopeTitle(message: ChatMessage): string | null {
-  if (message.role === "user" && message.anchor) {
-    const { path, startLine, endLine } = message.anchor;
-    return `${path}:L${startLine + 1}-L${endLine + 1}`;
-  }
-  return null;
 }
 
 function ToolTimeline({ runs, now }: { runs: ChatToolRun[]; now: number }) {
@@ -155,27 +142,16 @@ export function ChatMessageView({
 
   if (message.role === "user") {
     const anchor = message.anchor;
-    const scope = scopeTitle(message);
     return (
       <div className="msg msg-user">
         <div className="msg-main">
           <div className="msg-header">
-            {anchor && scope && (
-              <button
-                type="button"
-                className="msg-scope"
-                title={`打开 ${scope}`}
-                onClick={() =>
-                  void useApp
-                    .getState()
-                    .openFileAt(anchor.path, anchor.startLine, anchor.endLine)
-                }
-              >
-                <span className="msg-scope-file">{baseName(anchor.path)}</span>
-                <span className="msg-scope-range">
-                  {`:L${anchor.startLine + 1}-L${anchor.endLine + 1}`}
-                </span>
-              </button>
+            {anchor && (
+              <ScopeChip
+                path={anchor.path}
+                startLine={anchor.startLine}
+                endLine={anchor.endLine}
+              />
             )}
             <span className="msg-who">你</span>
           </div>

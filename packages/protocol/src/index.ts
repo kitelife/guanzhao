@@ -463,6 +463,8 @@ export interface ReplayMessage {
   toolName?: string;
   isError?: boolean;
   model?: string;
+  /** Ask scope JSON captured when the user asked; restores the selected code anchor */
+  scopeJson?: string | null;
   timestamp: number;
 }
 

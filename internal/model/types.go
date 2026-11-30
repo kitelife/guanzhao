@@ -196,7 +196,10 @@ type ReplayMessage struct {
 	ToolName  string           `json:"toolName,omitempty"`
 	IsError   bool             `json:"isError,omitempty"`
 	Model     string           `json:"model,omitempty"`
-	Timestamp int64            `json:"timestamp"`
+	// ScopeJSON is the ask scope captured for user questions; history views use it to
+	// restore the selected code anchor after reopening a session.
+	ScopeJSON *string `json:"scopeJson,omitempty"`
+	Timestamp int64   `json:"timestamp"`
 }
 
 type ReplayUsage struct {

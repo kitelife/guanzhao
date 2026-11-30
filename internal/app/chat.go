@@ -384,15 +384,31 @@ func (c *Chat) Replay(sessionID string) SessionReplay {
 		createdAt = session.CreatedAt
 	}
 	entries := c.logs.read(sessionID)
+	stored := c.store.listMessages(sessionID)
+	// The transcript stores message text; the index keeps the ask scope. Attach scopes to
+	// transcript user entries by order so old transcripts regain their code anchors too.
+	scopes := make([]*string, 0, len(stored))
+	for _, message := range stored {
+		if message.Role == "user" {
+			scopes = append(scopes, message.ScopeJSON)
+		}
+	}
+	scopeIndex := 0
+	fileEnds := map[string]int{}
 	if len(entries) > 0 {
 		messages := make([]ReplayMessage, 0, len(entries))
 		usage := &ReplayUsage{}
 		for _, entry := range entries {
 			role := entry.Role
+			var scope *string
+			if role == "user" && scopeIndex < len(scopes) {
+				scope = c.scopeWithFileRange(scopes[scopeIndex], fileEnds)
+				scopeIndex++
+			}
 			message := ReplayMessage{
 				ID: entry.ID, Role: role, Content: entry.Content, Thinking: entry.Thinking,
 				ToolCalls: entry.ToolCalls, ToolName: entry.ToolName, IsError: entry.IsError,
-				Model: entry.Model, Timestamp: entry.Timestamp,
+				Model: entry.Model, ScopeJSON: scope, Timestamp: entry.Timestamp,
 			}
 			if entry.Usage != nil {
 				usage.Input += float64(entry.Usage.Input)
@@ -406,7 +422,6 @@ func (c *Chat) Replay(sessionID string) SessionReplay {
 			Messages: messages, Usage: usage,
 		}
 	}
-	stored := c.store.listMessages(sessionID)
 	messages := make([]ReplayMessage, 0, len(stored))
 	for _, message := range stored {
 		role := "assistant"
@@ -414,7 +429,8 @@ func (c *Chat) Replay(sessionID string) SessionReplay {
 			role = "user"
 		}
 		messages = append(messages, ReplayMessage{
-			ID: message.ID, Role: role, Content: message.Content, Timestamp: message.CreatedAt,
+			ID: message.ID, Role: role, Content: message.Content,
+			ScopeJSON: c.scopeWithFileRange(message.ScopeJSON, fileEnds), Timestamp: message.CreatedAt,
 		})
 	}
 	return SessionReplay{SessionID: sessionID, Title: title, Messages: messages, FromIndex: true}
@@ -435,6 +451,38 @@ func (c *Chat) Close() {
 		run.mu.Unlock()
 	}
 	c.store.close()
+}
+
+// scopeWithFileRange fills the line range of whole-file scopes, so replayed history shows
+// and jumps to the same range as the live conversation. Reads are cached per path.
+func (c *Chat) scopeWithFileRange(scope *string, cache map[string]int) *string {
+	if scope == nil {
+		return nil
+	}
+	var parsed AskScope
+	if json.Unmarshal([]byte(*scope), &parsed) != nil ||
+		parsed.Type != "file" || parsed.Path == "" || parsed.Range != nil {
+		return scope
+	}
+	end, ok := cache[parsed.Path]
+	if !ok {
+		doc, err := c.app.workspace.ReadFile(parsed.Path)
+		if err != nil {
+			return scope
+		}
+		end = len(strings.Split(doc.Text, "\n")) - 1
+		if end < 0 {
+			end = 0
+		}
+		cache[parsed.Path] = end
+	}
+	parsed.Range = &Range{Start: Position{Line: 0}, End: Position{Line: end}}
+	data, err := json.Marshal(parsed)
+	if err != nil {
+		return scope
+	}
+	text := string(data)
+	return &text
 }
 
 func scopeJSON(scope AskScope) *string {
