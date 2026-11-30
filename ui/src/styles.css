@@ -3399,6 +3399,7 @@ button.ghost:hover {
   transition: opacity 0.15s ease;
 }
 .msg-bubble:hover .msg-actions,
+.msg-replay:hover .msg-actions,
 .msg-actions:focus-within {
   opacity: 1;
 }

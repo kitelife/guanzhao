@@ -303,7 +303,11 @@ export interface ReplayMessage {
   toolName?: string;
   isError?: boolean;
   model?: string;
-  scopeJson?: string | null;
+  /**
+   * ScopeJSON is the ask scope captured for user questions; history views use it to
+   * restore the selected code anchor after reopening a session.
+   */
+  scopeJson?: string;
   timestamp: number;
 }
 

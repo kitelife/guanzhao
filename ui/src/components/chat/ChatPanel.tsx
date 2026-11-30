@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReplayMessage, SessionMeta, SessionReplay } from "@guanzhao/protocol";
 import { renderWithRefs } from "../../markdown/render";
 import { useApp } from "../../stores/app";
+import type { ChatMessage } from "../../stores/app";
 import { ChatMessageView } from "./ChatMessageView";
 import { ScopeChip } from "./ScopeChip";
 import { anchorFromScopeJson, describeAutoScope } from "../../lib/ask-scope";
@@ -55,7 +56,26 @@ function formatSessionTime(timestamp: number): string {
     : `${date.getFullYear()}-${day} ${time}`;
 }
 
-function ReplayMessageView({ m }: { m: ReplayMessage }) {
+function ReplayMessageView({
+  m,
+  onFollowUp,
+  onSaveNote,
+}: {
+  m: ReplayMessage;
+  onFollowUp?: () => void;
+  onSaveNote?: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(m.content);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* Fail silently when the clipboard is unavailable; don't interrupt reading */
+    }
+  };
+
   if (m.role === "toolResult") {
     return (
       <div className="msg msg-tool">
@@ -104,6 +124,23 @@ function ReplayMessageView({ m }: { m: ReplayMessage }) {
         </div>
       )}
       <div className="msg-body">{renderWithRefs(m.content)}</div>
+      {m.role === "assistant" && m.content.trim() && (
+        <div className="msg-actions">
+          {onFollowUp && (
+            <button className="msg-action" onClick={onFollowUp}>
+              追问
+            </button>
+          )}
+          <button className="msg-action" onClick={() => void copy()}>
+            {copied ? "已复制" : "复制"}
+          </button>
+          {onSaveNote && (
+            <button className="msg-action" onClick={onSaveNote}>
+              存为笔记
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -116,6 +153,7 @@ export function ChatPanel() {
   const newConversation = useApp((s) => s.newConversation);
   const resumeSession = useApp((s) => s.resumeSession);
   const beginNoteFromAnswer = useApp((s) => s.beginNoteFromAnswer);
+  const beginNoteFromQa = useApp((s) => s.beginNoteFromQa);
   const pendingScope = useApp((s) => s.pendingScope);
   const setPendingScope = useApp((s) => s.setPendingScope);
   const currentDoc = useApp((s) => s.currentDoc);
@@ -235,6 +273,60 @@ export function ChatPanel() {
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
+  const liveFromReplay = (replay: SessionReplay): ChatMessage[] => {
+    const live: ChatMessage[] = [];
+    for (const m of replay.messages) {
+      if ((m.role !== "user" && m.role !== "assistant") || !m.content.trim()) continue;
+      const scope = m.role === "user" ? anchorFromScopeJson(m.scopeJson) : null;
+      live.push({
+        role: m.role,
+        content: m.content,
+        anchor: scope
+          ? {
+              path: scope.path,
+              startLine: scope.startLine,
+              endLine: scope.endLine ?? scope.startLine,
+            }
+          : undefined,
+      });
+    }
+    return live;
+  };
+
+  /** Follow up on a historical answer by resuming that session into the live conversation. */
+  const followUpFromReplay = (index: number, content: string) => {
+    if (!viewing) return;
+    const live = liveFromReplay(viewing.replay);
+    resumeSession(viewing.session.id, live);
+    setFollowUp({ index: live.length - 1, content });
+    setViewing(null);
+    setHistoryOpen(false);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  /** Save a historical answer as a note, reusing the question and code anchor before it. */
+  const saveReplayNote = (index: number, answer: string) => {
+    if (!viewing) return;
+    let question: string | undefined;
+    let anchor: ChatMessage["anchor"];
+    for (let i = index - 1; i >= 0; i--) {
+      const message = viewing.replay.messages[i];
+      if (message.role === "user" && message.content.trim()) {
+        question = message.content;
+        const scope = anchorFromScopeJson(message.scopeJson);
+        anchor = scope
+          ? {
+              path: scope.path,
+              startLine: scope.startLine,
+              endLine: scope.endLine ?? scope.startLine,
+            }
+          : undefined;
+        break;
+      }
+    }
+    beginNoteFromQa({ question, answer, anchor });
+  };
+
   const useSuggestion = (text: string) => {
     setInput(text);
     inputRef.current?.focus();
@@ -336,26 +428,7 @@ export function ChatPanel() {
                 className="ghost"
                 title="恢复该会话的 pi 上下文并继续提问"
                 onClick={() => {
-                  const live = viewing.replay.messages.flatMap((m) => {
-                    if ((m.role !== "user" && m.role !== "assistant") || !m.content.trim()) {
-                      return [];
-                    }
-                    const anchor = m.role === "user" ? anchorFromScopeJson(m.scopeJson) : null;
-                    return [
-                      {
-                        role: m.role,
-                        content: m.content,
-                        anchor: anchor
-                          ? {
-                              path: anchor.path,
-                              startLine: anchor.startLine,
-                              endLine: anchor.endLine ?? anchor.startLine,
-                            }
-                          : undefined,
-                      },
-                    ];
-                  });
-                  resumeSession(viewing.session.id, live);
+                  resumeSession(viewing.session.id, liveFromReplay(viewing.replay));
                   setFollowUp(null);
                   setViewing(null);
                   setHistoryOpen(false);
@@ -372,7 +445,22 @@ export function ChatPanel() {
             {viewing.replay.messages.length === 0 ? (
               <div className="hint padded">该会话没有可回放的消息</div>
             ) : (
-              viewing.replay.messages.map((m) => <ReplayMessageView key={m.id} m={m} />)
+              viewing.replay.messages.map((m, i) => (
+                <ReplayMessageView
+                  key={m.id}
+                  m={m}
+                  onFollowUp={
+                    m.role === "assistant" && m.content.trim() && !viewing.replay.fromIndex
+                      ? () => followUpFromReplay(i, m.content)
+                      : undefined
+                  }
+                  onSaveNote={
+                    m.role === "assistant" && m.content.trim()
+                      ? () => saveReplayNote(i, m.content)
+                      : undefined
+                  }
+                />
+              ))
             )}
           </div>
         </div>

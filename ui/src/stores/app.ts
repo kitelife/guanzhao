@@ -231,6 +231,8 @@ interface AppState {
   refreshNotes: () => Promise<void>;
   beginNoteFromSelection: () => void;
   beginNoteFromAnswer: (messageIndex: number) => void;
+  /** Create a note draft directly from a Q&A pair (used by history replay). */
+  beginNoteFromQa: (input: { question?: string; answer: string; anchor?: NoteAnchor }) => void;
   beginEditNote: (note: CodeNote) => void;
   updateNoteDraft: (patch: Partial<NoteDraft>) => void;
   cancelNoteDraft: () => void;
@@ -1167,16 +1169,20 @@ export const useApp = create<AppState>((set, get) => ({
   beginNoteFromAnswer: (messageIndex) => {
     const msg = get().messages[messageIndex];
     if (!msg || msg.role !== "assistant" || !msg.content.trim()) return;
-    const question = msg.question ?? "关于所选代码的问答";
+    get().beginNoteFromQa({ question: msg.question, answer: msg.content, anchor: msg.anchor });
+  },
+
+  beginNoteFromQa: ({ question, answer, anchor }) => {
+    if (!answer.trim()) return;
     set({
       noteDraft: {
         mode: "create",
-        anchor: msg.anchor,
-        title: question.slice(0, 60),
-        body: msg.content,
+        anchor,
+        title: (question || "关于所选代码的问答").slice(0, 60),
+        body: answer,
         tags: "",
-        question: msg.question,
-        answer: msg.content,
+        question,
+        answer,
       },
     });
   },
