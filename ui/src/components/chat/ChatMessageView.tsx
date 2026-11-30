@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { renderWithRefs } from "../../markdown/render";
+import { useApp } from "../../stores/app";
 import type { ChatMessage, ChatToolRun } from "../../stores/app";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -47,9 +48,10 @@ function baseName(path: string): string {
   return idx >= 0 ? path.slice(idx + 1) : path;
 }
 
-function scopeLabel(message: ChatMessage): string | null {
+function scopeTitle(message: ChatMessage): string | null {
   if (message.role === "user" && message.anchor) {
-    return `${baseName(message.anchor.path)}:L${message.anchor.startLine + 1}-L${message.anchor.endLine + 1}`;
+    const { path, startLine, endLine } = message.anchor;
+    return `${path}:L${startLine + 1}-L${endLine + 1}`;
   }
   return null;
 }
@@ -152,12 +154,29 @@ export function ChatMessageView({
   };
 
   if (message.role === "user") {
-    const scope = scopeLabel(message);
+    const anchor = message.anchor;
+    const scope = scopeTitle(message);
     return (
       <div className="msg msg-user">
         <div className="msg-main">
           <div className="msg-header">
-            {scope && <span className="msg-scope">{scope}</span>}
+            {anchor && scope && (
+              <button
+                type="button"
+                className="msg-scope"
+                title={`打开 ${scope}`}
+                onClick={() =>
+                  void useApp
+                    .getState()
+                    .openFileAt(anchor.path, anchor.startLine, anchor.endLine)
+                }
+              >
+                <span className="msg-scope-file">{baseName(anchor.path)}</span>
+                <span className="msg-scope-range">
+                  {`:L${anchor.startLine + 1}-L${anchor.endLine + 1}`}
+                </span>
+              </button>
+            )}
             <span className="msg-who">你</span>
           </div>
           <div className="msg-bubble">

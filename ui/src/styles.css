@@ -3066,16 +3066,34 @@ button.ghost:hover {
   font-weight: 500;
 }
 .msg-scope {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 260px;
   padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 16px;
   color: var(--fg-dim);
   background: var(--bg-row);
-  max-width: 180px;
+  cursor: pointer;
+}
+.msg-scope:hover,
+.msg-scope:focus-visible {
+  border-color: var(--accent);
+  color: var(--fg);
+  outline: none;
+}
+.msg-scope-file {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-scope-range {
+  flex: none;
   white-space: nowrap;
 }
 .msg-status {
