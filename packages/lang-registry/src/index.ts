@@ -98,7 +98,8 @@ export const LANGUAGES: LanguageEntry[] = [
     extensions: [".c", ".h"],
     treesitterGrammar: "c",
     monacoId: "c",
-    lsp: { command: "clangd", args: [], overrideKey: "lsp.c.command" },
+    // The main process prefers clice and falls back to clangd when it is not on PATH.
+    lsp: { command: "clice", args: ["serve"], overrideKey: "lsp.c.command" },
     symbolScopes: true,
   },
   {
@@ -107,7 +108,8 @@ export const LANGUAGES: LanguageEntry[] = [
     extensions: [".cc", ".cpp", ".cxx", ".hpp", ".hh"],
     treesitterGrammar: "cpp",
     monacoId: "cpp",
-    lsp: { command: "clangd", args: [], overrideKey: "lsp.cpp.command" },
+    // The main process prefers clice and falls back to clangd when it is not on PATH.
+    lsp: { command: "clice", args: ["serve"], overrideKey: "lsp.cpp.command" },
     symbolScopes: true,
   },
   {

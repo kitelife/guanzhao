@@ -99,6 +99,15 @@ func (c *lspConn) readLoop(r io.Reader) {
 		if json.Unmarshal(payload, &msg) != nil {
 			continue
 		}
+		if msg.ID != nil && msg.Method != "" {
+			// A server-initiated request (e.g. window/workDoneProgress/create).
+			// Request and response IDs are separate namespaces, so it must not be
+			// matched against our pending requests. Every JSON-RPC request needs a
+			// reply, so answer with a null result rather than leaving the server
+			// waiting.
+			_ = c.write(map[string]any{"jsonrpc": "2.0", "id": *msg.ID, "result": nil})
+			continue
+		}
 		if msg.ID != nil {
 			c.mu.Lock()
 			ch := c.pend[*msg.ID]
@@ -191,15 +200,17 @@ func (c *lspConn) close() {
 	}
 }
 
-// lspSession is the session for a single language server process.
+// lspSession is the session for a single language server process. One server
+// may serve several languages (C and C++ share clice or clangd), so the session
+// is keyed by the resolved server config rather than by language.
 type lspSession struct {
-	mu         sync.Mutex
-	languageID string
-	conn       *lspConn
-	root       string
-	settled    bool
-	opened     map[string]openedDoc
-	lastUsed   time.Time
+	mu       sync.Mutex
+	key      string
+	conn     *lspConn
+	root     string
+	settled  bool
+	opened   map[string]openedDoc
+	lastUsed time.Time
 }
 
 type openedDoc struct {
@@ -234,7 +245,7 @@ func (s *lspSession) ensureOpen(relPath, text string) string {
 	doc, ok := s.opened[uri]
 	if !ok {
 		_ = s.conn.notify("textDocument/didOpen", map[string]any{
-			"textDocument": map[string]any{"uri": uri, "languageId": s.languageID, "version": 1, "text": text},
+			"textDocument": map[string]any{"uri": uri, "languageId": symbols.LanguageIDByPath(relPath), "version": 1, "text": text},
 		})
 		s.opened[uri] = openedDoc{version: 1, digest: digest}
 		return uri
@@ -507,81 +518,140 @@ func (l *Lsp) SetRoot(root string) {
 
 func (l *Lsp) ensureSession(ctx context.Context, relPath string) (*lspSession, error) {
 	entry := symbols.LanguageByPath(relPath)
-	if entry == nil || entry.LSP == nil {
+	if entry == nil || len(entry.LSP) == 0 {
 		return nil, nil
 	}
 	l.janitorOnce.Do(func() { go l.janitor() })
-	l.mu.Lock()
-	if existing := l.sessions[entry.ID]; existing != nil && !existing.conn.isDead() {
-		existing.lastUsed = time.Now()
-		l.mu.Unlock()
-		return existing, nil
-	}
-	if wait, ok := l.starting[entry.ID]; ok {
-		l.mu.Unlock()
-		select {
-		case <-wait:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		return l.ensureSession(ctx, relPath)
-	}
-	if failure, ok := l.failures[entry.ID]; ok && time.Now().Before(failure.nextAttempt) {
-		l.mu.Unlock()
-		return nil, nil
-	}
-	root := l.root
-	override, hasOverride := l.overrides[entry.ID]
-	startGate := make(chan struct{})
-	l.starting[entry.ID] = startGate
-	l.mu.Unlock()
-	finishStart := func() {
+	// Fast path: a live session (including a fallback server) serves this
+	// language already, so no PATH probing is needed.
+	if session := l.sessionFor(entry); session != nil {
 		l.mu.Lock()
-		if l.starting[entry.ID] == startGate {
-			delete(l.starting, entry.ID)
+		session.lastUsed = time.Now()
+		l.mu.Unlock()
+		return session, nil
+	}
+	for _, config := range l.candidates(entry) {
+		session, err := l.ensureServer(ctx, config)
+		if err != nil {
+			return nil, err
+		}
+		if session != nil {
+			return session, nil
+		}
+	}
+	return nil, nil
+}
+
+// candidates returns the server configs to try for an entry, in preference
+// order. A user override replaces the built-in list; otherwise only servers
+// installed on PATH are returned.
+func (l *Lsp) candidates(entry *symbols.LanguageEntry) []symbols.LspConfig {
+	l.mu.Lock()
+	override, hasOverride := l.overrides[entry.ID]
+	l.mu.Unlock()
+	if hasOverride {
+		return []symbols.LspConfig{override}
+	}
+	return entry.AvailableLSP(exec.LookPath)
+}
+
+// ensureServer returns the live session for one server config, starting it when
+// needed. A nil session with a nil error means startup failed or is cooling
+// down, so the caller may try the next candidate.
+func (l *Lsp) ensureServer(ctx context.Context, config symbols.LspConfig) (*lspSession, error) {
+	key := config.Key()
+	for {
+		l.mu.Lock()
+		if existing := l.sessions[key]; existing != nil && !existing.conn.isDead() {
+			existing.lastUsed = time.Now()
+			l.mu.Unlock()
+			return existing, nil
+		}
+		if wait, ok := l.starting[key]; ok {
+			l.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if failure, ok := l.failures[key]; ok && time.Now().Before(failure.nextAttempt) {
+			l.mu.Unlock()
+			return nil, nil
+		}
+		root := l.root
+		if root == "" {
+			l.mu.Unlock()
+			return nil, nil
+		}
+		startGate := make(chan struct{})
+		l.starting[key] = startGate
+		l.mu.Unlock()
+
+		session, err := l.startServer(ctx, config, key, root)
+
+		l.mu.Lock()
+		if l.starting[key] == startGate {
+			delete(l.starting, key)
 			close(startGate)
 		}
+		if err != nil || session == nil {
+			l.recordFailureLocked(key)
+		} else {
+			l.sessions[key] = session
+			delete(l.failures, key)
+		}
 		l.mu.Unlock()
+		if err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return session, nil
 	}
-	if root == "" {
-		return nil, nil
-	}
-	command := entry.LSP.Command
-	args := append([]string(nil), entry.LSP.Args...)
-	if hasOverride {
-		command = override.Command
-		args = append([]string(nil), override.Args...)
-	}
-	binary, err := exec.LookPath(command)
+}
+
+func (l *Lsp) startServer(ctx context.Context, config symbols.LspConfig, key, root string) (*lspSession, error) {
+	binary, err := exec.LookPath(config.Command)
 	if err != nil {
-		l.noteFailure(entry.ID)
-		finishStart()
-		return nil, nil
+		return nil, err
 	}
+	args := append([]string(nil), config.Args...)
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = root
 	conn, err := newLSPConn(cmd)
 	if err != nil {
-		l.noteFailure(entry.ID)
-		finishStart()
-		return nil, nil
+		return nil, err
 	}
-	session := &lspSession{languageID: entry.ID, conn: conn, root: root, opened: map[string]openedDoc{}, lastUsed: time.Now()}
+	session := &lspSession{key: key, conn: conn, root: root, opened: map[string]openedDoc{}, lastUsed: time.Now()}
 	conn.onNotify = func(method string, params json.RawMessage) {
 		l.handleNotification(session, method, params)
 	}
 	if err := session.initialize(ctx); err != nil {
 		conn.close()
-		l.noteFailure(entry.ID)
-		finishStart()
-		return nil, nil
+		return nil, err
 	}
-	l.mu.Lock()
-	l.sessions[entry.ID] = session
-	delete(l.failures, entry.ID)
-	l.mu.Unlock()
-	finishStart()
 	return session, nil
+}
+
+// sessionFor returns the live session serving a language entry, if any. It
+// checks every candidate, so a fallback server found at runtime is used even
+// when the preferred one is installed but failed to start.
+func (l *Lsp) sessionFor(entry *symbols.LanguageEntry) *lspSession {
+	l.mu.Lock()
+	configs := entry.LSP
+	if override, ok := l.overrides[entry.ID]; ok {
+		configs = []symbols.LspConfig{override}
+	}
+	l.mu.Unlock()
+	for _, config := range configs {
+		l.mu.Lock()
+		session := l.sessions[config.Key()]
+		l.mu.Unlock()
+		if session != nil && !session.conn.isDead() {
+			return session
+		}
+	}
+	return nil
 }
 
 func (l *Lsp) handleNotification(session *lspSession, method string, params json.RawMessage) {
@@ -625,7 +695,7 @@ func (l *Lsp) handleNotification(session *lspSession, method string, params json
 	l.mu.Lock()
 	// A late publish from a server belonging to the previous project must not leak
 	// diagnostics (with old relative paths) into the new project's index.
-	if l.sessions[session.languageID] != session {
+	if l.sessions[session.key] != session {
 		l.mu.Unlock()
 		return
 	}
@@ -637,17 +707,17 @@ func (l *Lsp) handleNotification(session *lspSession, method string, params json
 	}
 }
 
-func (l *Lsp) noteFailure(languageID string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	failure := l.failures[languageID]
+// recordFailureLocked backs off a server that failed to start. The caller must
+// hold l.mu.
+func (l *Lsp) recordFailureLocked(key string) {
+	failure := l.failures[key]
 	failure.count++
 	backoff := time.Second * time.Duration(1<<minInt(failure.count-1, 4))
 	if failure.count >= 3 {
 		backoff = 5 * time.Minute
 	}
 	failure.nextAttempt = time.Now().Add(backoff)
-	l.failures[languageID] = failure
+	l.failures[key] = failure
 }
 
 // Hover returns hover info; returns nil when unavailable.
@@ -723,21 +793,12 @@ func (l *Lsp) DidChange(relPath string) {
 	if entry == nil {
 		return
 	}
-	l.mu.Lock()
-	session := l.sessions[entry.ID]
-	root := l.root
-	l.mu.Unlock()
+	session := l.sessionFor(entry)
 	if session == nil || !session.isOpen(relPath) {
 		return
 	}
-	text, err := fileForLSP(relPath, root)
+	text, err := fileForLSP(relPath, session.root)
 	if err != nil {
-		return
-	}
-	l.mu.Lock()
-	current := l.sessions[entry.ID] == session
-	l.mu.Unlock()
-	if !current {
 		return
 	}
 	session.ensureOpen(relPath, text)
@@ -747,11 +808,11 @@ func (l *Lsp) DidChange(relPath string) {
 func (l *Lsp) Forget(relPath string) {
 	entry := symbols.LanguageByPath(relPath)
 	var session *lspSession
+	if entry != nil {
+		session = l.sessionFor(entry)
+	}
 	l.mu.Lock()
 	root := l.root
-	if entry != nil {
-		session = l.sessions[entry.ID]
-	}
 	l.mu.Unlock()
 	if session != nil {
 		session.closeDoc(relPath)
@@ -791,13 +852,26 @@ func (l *Lsp) AllDiagnostics() []model.DiagnosticInfo {
 	return out
 }
 
-// Status returns the active servers (used by the settings page).
+// Status returns the languages with a live server (used by the settings page).
 func (l *Lsp) Status() map[string]bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := map[string]bool{}
-	for id, session := range l.sessions {
-		out[id] = !session.conn.isDead()
+	for i := range symbols.Languages {
+		entry := &symbols.Languages[i]
+		if len(entry.LSP) == 0 {
+			continue
+		}
+		configs := entry.LSP
+		if override, ok := l.overrides[entry.ID]; ok {
+			configs = []symbols.LspConfig{override}
+		}
+		for _, config := range configs {
+			if session := l.sessions[config.Key()]; session != nil && !session.conn.isDead() {
+				out[entry.ID] = true
+				break
+			}
+		}
 	}
 	return out
 }

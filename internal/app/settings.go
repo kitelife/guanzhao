@@ -33,6 +33,7 @@ var installCommands = map[string]string{
 	"rust-analyzer":              "rustup component add rust-analyzer",
 	"kotlin-language-server":     "npm i -g kotlin-language-server",
 	"intelephense":               "npm i -g intelephense",
+	"clice":                      "# 从 https://github.com/clice-io/clice/releases 下载 clice 二进制并加入 PATH",
 }
 
 // Settings is the settings service: language server status/installation, pi status,
@@ -48,20 +49,27 @@ func (s *Settings) LspStatus() []LspServerStatus { return lspStatusRows(s.app.ls
 // PATH. Shown in settings so a missing server can be traced to PATH resolution.
 func (s *Settings) PathEnv() string { return os.Getenv("PATH") }
 
-// lspStatusRows groups languages by server command (C/C++ → clangd,
-// TypeScript/JavaScript → tsserver); a row is active when any of its languages has a
-// live session.
+// lspStatusRows groups languages by the server that will actually start, so
+// C/C++ shows clice when installed and clangd otherwise; a row is active when
+// any of its languages has a live session.
 func lspStatusRows(running map[string]bool) []LspServerStatus {
+	return lspStatusRowsWith(running, exec.LookPath)
+}
+
+func lspStatusRowsWith(running map[string]bool, lookPath symbols.LookPathFunc) []LspServerStatus {
 	order := []string{}
 	languageIDs := map[string][]string{}
 	names := map[string][]string{}
+	found := map[string]bool{}
 	for _, entry := range symbols.Languages {
-		if entry.LSP == nil {
+		if len(entry.LSP) == 0 {
 			continue
 		}
-		command := entry.LSP.Command
+		config, installed := entry.ResolveLSP(lookPath)
+		command := config.Command
 		if _, ok := languageIDs[command]; !ok {
 			order = append(order, command)
+			found[command] = installed
 		}
 		languageIDs[command] = append(languageIDs[command], entry.ID)
 		names[command] = append(names[command], entry.DisplayName)
@@ -69,7 +77,6 @@ func lspStatusRows(running map[string]bool) []LspServerStatus {
 	out := make([]LspServerStatus, 0, len(order))
 	for _, command := range order {
 		installCmd := installCommands[command]
-		_, err := exec.LookPath(command)
 		active := false
 		for _, id := range languageIDs[command] {
 			if running[id] {
@@ -79,7 +86,7 @@ func lspStatusRows(running map[string]bool) []LspServerStatus {
 		}
 		out = append(out, LspServerStatus{
 			LanguageID: languageIDs[command][0], DisplayName: strings.Join(names[command], " / "),
-			Command: command, Found: err == nil, Active: active, InstallCmd: installCmd,
+			Command: command, Found: found[command], Active: active, InstallCmd: installCmd,
 			AutoInstallable: strings.HasPrefix(installCmd, "npm ") || strings.HasPrefix(installCmd, "go ") || strings.HasPrefix(installCmd, "rustup "),
 		})
 	}

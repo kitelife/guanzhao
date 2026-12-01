@@ -11,6 +11,8 @@ func TestIgnoreMatcher(t *testing.T) {
 	}{
 		{"node_modules", true, true},
 		{"src/node_modules", true, true},
+		{".clice", true, true},
+		{".clice/cache/index", false, true},
 		{"src/a.ts", false, false},
 		{"dist/app.js", false, true},
 		{"src/debug.log", false, true},

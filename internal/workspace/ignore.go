@@ -8,7 +8,7 @@ import (
 // BuiltinIgnores apply regardless of .gitignore.
 var BuiltinIgnores = []string{
 	"node_modules/", ".git/", "dist/", "out/", "release/", "build/", "target/",
-	".guanzhao/", "__pycache__/", ".venv/", "*.min.js", "*.map",
+	".guanzhao/", ".clice/", "__pycache__/", ".venv/", "*.min.js", "*.map",
 }
 
 type ignorePattern struct {
