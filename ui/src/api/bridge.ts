@@ -60,6 +60,7 @@ const api: GuanzhaoAPI = {
   lsp: {
     hover: (relPath, position) => Lsp.hover(relPath, position),
     definition: (relPath, position) => Lsp.definition(relPath, position),
+    implementation: (relPath, position) => Lsp.implementation(relPath, position),
     references: (relPath, position) => Lsp.references(relPath, position),
     diagnostics: (relPath) => Lsp.diagnostics(relPath),
     allDiagnostics: () => Lsp.allDiagnostics(),

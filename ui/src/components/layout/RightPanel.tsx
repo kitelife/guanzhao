@@ -2,14 +2,11 @@
  * Side panel: four tabs — Files / Outline / Problems / References — defaulting to the
  * project file tree; notes have moved into the chat column.
  */
-import { useState } from "react";
 import { useApp } from "../../stores/app";
 import { FileTree } from "../files/FileTree";
 import { OutlinePanel } from "../code/OutlinePanel";
 import { ProblemsPanel } from "../code/ProblemsPanel";
 import { ReferencesPanel } from "../code/ReferencesPanel";
-
-type Tab = "files" | "outline" | "problems" | "references";
 
 export function RightPanel() {
   const rootName = useApp((s) => s.rootName);
@@ -17,12 +14,15 @@ export function RightPanel() {
   const diagnosticsByPath = useApp((s) => s.diagnosticsByPath);
   const openDocs = useApp((s) => s.openDocs);
   const references = useApp((s) => s.references);
+  const referencesFor = useApp((s) => s.referencesFor);
+  const tab = useApp((s) => s.rightTab);
+  const setTab = useApp((s) => s.setRightTab);
   const openPaths = new Set(openDocs.map((doc) => doc.path));
   const problems = Object.entries(diagnosticsByPath).reduce(
     (n, [path, ds]) => (openPaths.has(path) ? n + ds.length : n),
     0,
   );
-  const [tab, setTab] = useState<Tab>("files");
+  const referencesLabel = referencesFor?.kind === "implementation" ? "实现" : "引用";
 
   return (
     <div className="right-panel">
@@ -50,7 +50,7 @@ export function RightPanel() {
           className={tab === "references" ? "tab active" : "tab"}
           onClick={() => setTab("references")}
         >
-          引用<span className="tab-badge">{references?.length ?? 0}</span>
+          {referencesLabel}<span className="tab-badge">{references?.length ?? 0}</span>
         </button>
       </div>
       <div className="tab-body">

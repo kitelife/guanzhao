@@ -488,6 +488,7 @@ export const Lsp = {
   definition: bind<[string, Position], LocationRef[]>("Lsp.Definition", (relPath: string, pos: Position) => [relPath, pos]),
   diagnostics: bind<[string], DiagnosticInfo[]>("Lsp.Diagnostics", (relPath: string) => [relPath]),
   hover: bind<[string, Position], HoverInfo | null>("Lsp.Hover", (relPath: string, pos: Position) => [relPath, pos]),
+  implementation: bind<[string, Position], LocationRef[]>("Lsp.Implementation", (relPath: string, pos: Position) => [relPath, pos]),
   references: bind<[string, Position], LocationRef[]>("Lsp.References", (relPath: string, pos: Position) => [relPath, pos]),
 } as const;
 

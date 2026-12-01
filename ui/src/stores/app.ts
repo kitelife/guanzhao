@@ -36,6 +36,9 @@ import type {
   WorkspaceChanges,
 } from "@guanzhao/protocol";
 
+/** Right-panel tabs; references and implementation results share the same panel. */
+export type RightTab = "files" | "outline" | "problems" | "references";
+
 export interface ChatToolRun {
   name: string;
   state: "running" | "ok" | "error";
@@ -159,9 +162,12 @@ interface AppState {
   closeSearch: () => void;
   /** Reference jump request: reveal and highlight after opening the file */
   revealRequest: { path: string; startLine: number; endLine: number } | null;
-  /** LSP find-references results ("References" tab in the right pane) */
+  /** LSP find-references / go-to-implementation results (right pane panel) */
   references: LocationRef[] | null;
-  referencesFor: { path: string; line: number } | null;
+  referencesFor: { path: string; line: number; kind?: "references" | "implementation" } | null;
+  /** Active right-panel tab; result queries switch to "references" automatically */
+  rightTab: RightTab;
+  setRightTab: (tab: RightTab) => void;
   /** Session owning the current conversation (returned by the main process after the first
    * question, reused by subsequent ones) */
   currentSessionId: string | null;
@@ -224,6 +230,7 @@ interface AppState {
   ask: (question: string) => Promise<void>;
   abort: () => Promise<void>;
   findReferences: (relPath: string, position: { line: number; column: number }) => Promise<void>;
+  goToImplementation: (relPath: string, position: { line: number; column: number }) => Promise<void>;
   clearReferences: () => void;
   newConversation: () => void;
   /** Restore a session from history replay: later questions reuse that pi session context */
@@ -373,6 +380,7 @@ export const useApp = create<AppState>((set, get) => ({
   revealRequest: null,
   references: null,
   referencesFor: null,
+  rightTab: "files",
   currentSessionId: null,
   notes: [],
   noteDraft: null,
@@ -879,13 +887,49 @@ export const useApp = create<AppState>((set, get) => ({
       // A project switch while the request was in flight: the old project's references
       // must not overwrite the freshly cleared panel.
       if (epoch !== workspaceEpoch) return;
-      set({ references: refs, referencesFor: { path: relPath, line: position.line } });
+      set({
+        references: refs,
+        referencesFor: { path: relPath, line: position.line, kind: "references" },
+        rightTab: "references",
+      });
     } catch (err) {
       if (epoch !== workspaceEpoch) return;
-      set({ references: [] });
+      set({
+        references: [],
+        referencesFor: { path: relPath, line: position.line, kind: "references" },
+      });
       get().reportNotice(`查找引用失败：${(err as Error).message}`);
     }
   },
+
+  goToImplementation: async (relPath, position) => {
+    const epoch = workspaceEpoch;
+    try {
+      const impls = await window.guanzhao.lsp.implementation(relPath, position);
+      // A project switch while the request was in flight: never navigate into the old project.
+      if (epoch !== workspaceEpoch) return;
+      if (impls.length === 0) {
+        get().reportNotice("未找到实现（当前符号或语言服务器不支持）");
+        return;
+      }
+      if (impls.length === 1) {
+        const target = impls[0];
+        await get().openFileAt(target.path, target.range.start.line, target.range.end.line);
+        return;
+      }
+      // Several implementations (e.g. a Go/Java interface): list them in the right panel.
+      set({
+        references: impls,
+        referencesFor: { path: relPath, line: position.line, kind: "implementation" },
+        rightTab: "references",
+      });
+    } catch (err) {
+      if (epoch !== workspaceEpoch) return;
+      get().reportNotice(`转到实现失败：${(err as Error).message}`);
+    }
+  },
+
+  setRightTab: (tab) => set({ rightTab: tab }),
 
   clearReferences: () => set({ references: null, referencesFor: null }),
 

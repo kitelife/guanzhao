@@ -432,6 +432,8 @@ export interface DiagnosticInfo {
 export interface LspApi {
   hover(relPath: string, position: Position): Promise<HoverInfo | null>;
   definition(relPath: string, position: Position): Promise<LocationRef[]>;
+  /** Interface/abstract declarations → concrete implementations (empty when unsupported) */
+  implementation(relPath: string, position: Position): Promise<LocationRef[]>;
   references(relPath: string, position: Position): Promise<LocationRef[]>;
   /** Fetch diagnostics for a file (refreshed by events after subscribing to onDiagnostics) */
   diagnostics(relPath: string): Promise<DiagnosticInfo[]>;

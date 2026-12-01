@@ -76,7 +76,7 @@ IDE 擅长编辑、运行与调试，但面对一个陌生仓库，「看懂」�
 
 ### 语言服务，可选但顺手
 
-- 悬停提示、定义跳转（`Cmd/Ctrl+Click`）、查找引用、诊断信息（编辑器 markers + 问题面板）
+- 悬停提示、定义跳转（`Cmd/Ctrl+Click`）、转到实现、查找引用、诊断信息（编辑器 markers + 问题面板）
 - 惰性启动、崩溃指数退避、空闲回收；切换项目时自动重建
 - 不捆绑 language server 二进制：沿用 `PATH` 检测，设置页提供一键安装；未安装时静默降级，阅读不受影响
 - 已接入 TypeScript / JavaScript、Python、Rust、Go、Java、C / C++、Kotlin、Ruby、PHP、Swift；C / C++ 优先使用 clice（未安装时自动回退 clangd）；Markdown 与 JSON 作为普通文本 / 结构化文件浏览

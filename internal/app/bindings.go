@@ -104,6 +104,9 @@ func (a lspAPI) Hover(ctx context.Context, relPath string, pos Position) (*Hover
 func (a lspAPI) Definition(ctx context.Context, relPath string, pos Position) ([]LocationRef, error) {
 	return a.app.lsp.Definition(ctx, relPath, pos)
 }
+func (a lspAPI) Implementation(ctx context.Context, relPath string, pos Position) ([]LocationRef, error) {
+	return a.app.lsp.Implementation(ctx, relPath, pos)
+}
 func (a lspAPI) References(ctx context.Context, relPath string, pos Position) ([]LocationRef, error) {
 	return a.app.lsp.References(ctx, relPath, pos)
 }

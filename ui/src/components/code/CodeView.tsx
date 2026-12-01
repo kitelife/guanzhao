@@ -35,9 +35,9 @@ function codeLineHeight(size: number): number {
 /**
  * Only hover is registered on the Monaco side.
  *
- * Definition/references **cannot** use Monaco providers: they require the target file to
- * already have a text model, but this app loads files on demand, so cross-file results
- * would come up empty (the earlier implementation could therefore only jump to open files).
+ * Definition/references/implementation **cannot** use Monaco providers: they require the
+ * target file to already have a text model, but this app loads files on demand, so cross-file
+ * results would come up empty (the earlier implementation could therefore only jump to open files).
  * Instead, Cmd/Ctrl+Click and the context menu use the app's own openFileAt flow
  * (see the editor effect below).
  */
@@ -284,6 +284,21 @@ export function CodeView() {
         const model = editor.getModel();
         const pos = editor.getPosition();
         if (model && pos) void gotoDefinition(model, pos.lineNumber, pos.column);
+      },
+    });
+    ed.addAction({
+      id: "guanzhao.gotoImplementation",
+      label: "转到实现",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 3,
+      run: (editor) => {
+        const model = editor.getModel();
+        const pos = editor.getPosition();
+        if (!model || !pos) return;
+        void useApp.getState().goToImplementation(relPathOf(model), {
+          line: pos.lineNumber - 1,
+          column: pos.column - 1,
+        });
       },
     });
     ed.addAction({

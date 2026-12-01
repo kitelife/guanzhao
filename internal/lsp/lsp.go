@@ -448,6 +448,7 @@ func (s *lspSession) initialize(ctx context.Context) error {
 			"textDocument": map[string]any{
 				"hover":              map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
 				"definition":         map[string]any{"linkSupport": true},
+				"implementation":     map[string]any{"linkSupport": true},
 				"references":         map[string]any{},
 				"documentSymbol":     map[string]any{"hierarchicalDocumentSymbolSupport": true},
 				"synchronization":    map[string]any{},
@@ -763,6 +764,25 @@ func (l *Lsp) Definition(ctx context.Context, relPath string, pos model.Position
 		if retry, err2 := session.locations(ctx, "textDocument/definition", relPath, doc, pos, nil); err2 == nil && len(retry) > 0 {
 			return retry, nil
 		}
+	}
+	return refs, nil
+}
+
+// Implementation resolves interface/abstract declarations to their concrete
+// implementations. Servers that do not support textDocument/implementation report
+// an error, which degrades to an empty result.
+func (l *Lsp) Implementation(ctx context.Context, relPath string, pos model.Position) ([]model.LocationRef, error) {
+	session, err := l.ensureSession(ctx, relPath)
+	if err != nil || session == nil {
+		return []model.LocationRef{}, nil
+	}
+	doc, err := fileForLSP(relPath, session.root)
+	if err != nil {
+		return []model.LocationRef{}, nil
+	}
+	refs, err := session.locations(ctx, "textDocument/implementation", relPath, doc, pos, nil)
+	if err != nil {
+		return []model.LocationRef{}, nil
 	}
 	return refs, nil
 }
