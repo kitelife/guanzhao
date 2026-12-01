@@ -568,7 +568,6 @@ body {
 .sidebar {
   width: 240px;
   flex-shrink: 0;
-  border-right: 1px solid var(--border);
   background: var(--bg-panel);
   display: flex;
   flex-direction: column;
@@ -600,15 +599,27 @@ body {
   touch-action: none;
   background: transparent;
 }
+.sidebar-resizer {
+  width: 5px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
 .chat-resizer:hover,
-body.resizing-chat .chat-resizer {
+.sidebar-resizer:hover,
+body.resizing-chat .chat-resizer,
+body.resizing-sidebar .sidebar-resizer {
   background: color-mix(in srgb, var(--accent) 45%, transparent);
 }
-body.resizing-chat {
+body.resizing-chat,
+body.resizing-sidebar {
   cursor: col-resize;
   user-select: none;
 }
-body.resizing-chat * {
+body.resizing-chat *,
+body.resizing-sidebar * {
   cursor: col-resize !important;
   user-select: none !important;
 }
@@ -949,6 +960,32 @@ button.primary:disabled {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* File tree: keep full names and scroll horizontally when the column is narrow */
+.file-tree-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.file-tree-scroll .tree-row {
+  width: max-content;
+  min-width: 100%;
+}
+.file-tree-scroll .tree-row .file-name {
+  overflow: visible;
+  text-overflow: clip;
+}
+.file-tree-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.file-tree-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 6px;
+  border: 3px solid var(--bg-panel);
+}
+.file-tree-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-dim);
 }
 
 .outline-row {

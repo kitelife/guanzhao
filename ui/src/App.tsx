@@ -22,6 +22,11 @@ const DEFAULT_CHAT_WIDTH_PCT = 20;
 const MIN_CHAT_WIDTH_PCT = 10;
 const MAX_CHAT_WIDTH_PCT = 70;
 
+const SIDEBAR_WIDTH_KEY = "guanzhao.sidebarWidthPx";
+const DEFAULT_SIDEBAR_WIDTH = 240;
+const MIN_SIDEBAR_WIDTH = 160;
+const MAX_SIDEBAR_WIDTH = 720;
+
 function clampChatWidthPct(value: number): number {
   return Math.min(MAX_CHAT_WIDTH_PCT, Math.max(MIN_CHAT_WIDTH_PCT, value));
 }
@@ -34,6 +39,25 @@ function initialChatWidthPct(): number {
       : DEFAULT_CHAT_WIDTH_PCT;
   } catch {
     return DEFAULT_CHAT_WIDTH_PCT;
+  }
+}
+
+function clampSidebarWidth(value: number, layoutWidth?: number): number {
+  const upper =
+    layoutWidth && layoutWidth > 0
+      ? Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, layoutWidth * 0.6))
+      : MAX_SIDEBAR_WIDTH;
+  return Math.min(upper, Math.max(MIN_SIDEBAR_WIDTH, value));
+}
+
+function initialSidebarWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return Number.isFinite(saved) && saved > 0
+      ? clampSidebarWidth(saved)
+      : DEFAULT_SIDEBAR_WIDTH;
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
   }
 }
 
@@ -55,6 +79,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [chatWidthPct, setChatWidthPct] = useState(initialChatWidthPct);
+  const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
   const layoutRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -110,6 +135,14 @@ export default function App() {
     }
   }, [chatWidthPct]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(sidebarWidth)));
+    } catch {
+      /* Ignore when writes are unavailable (e.g. private mode) */
+    }
+  }, [sidebarWidth]);
+
   const startChatResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const layout = layoutRef.current;
@@ -129,6 +162,32 @@ export default function App() {
     };
 
     document.body.classList.add("resizing-chat");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
+  const startSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const layout = layoutRef.current;
+    if (!layout) return;
+    event.preventDefault();
+    const layoutWidth = layout.getBoundingClientRect().width;
+    const startX = event.clientX;
+    const startWidth = sidebarWidth;
+
+    const onMove = (e: PointerEvent) => {
+      const next = startWidth + (e.clientX - startX);
+      setSidebarWidth(clampSidebarWidth(next, layoutWidth));
+    };
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      document.body.classList.remove("resizing-sidebar");
+    };
+
+    document.body.classList.add("resizing-sidebar");
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
@@ -242,9 +301,20 @@ export default function App() {
       <div className="layout" ref={layoutRef}>
         <div className="workbench">
           <div className="workbench-main">
-            <aside className="sidebar">
+            <aside className="sidebar" style={{ width: sidebarWidth }}>
               <RightPanel />
             </aside>
+            <div
+              className="sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整文件树列宽度"
+              aria-valuenow={Math.round(sidebarWidth)}
+              aria-valuemin={MIN_SIDEBAR_WIDTH}
+              aria-valuemax={MAX_SIDEBAR_WIDTH}
+              title="拖动调整宽度"
+              onPointerDown={startSidebarResize}
+            />
             <main className="editor-area">
               <CodeView />
             </main>

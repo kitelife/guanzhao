@@ -163,7 +163,7 @@ export function FileTree() {
   return (
     <div className="panel">
       <SearchBar />
-      <div className="tree-scroll">
+      <div className="tree-scroll file-tree-scroll">
         {(roots ?? []).map((n) => (
           <Node key={n.path} node={n} depth={0} />
         ))}
