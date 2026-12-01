@@ -141,6 +141,19 @@ func (s *Settings) SetFonts(patch FontConfigPatch) (FontConfig, error) {
 	return s.app.prefs.Fonts(), nil
 }
 
+// TerminalConfig returns the integrated terminal's configuration.
+func (s *Settings) TerminalConfig() TerminalConfig { return s.app.prefs.Terminal() }
+
+// SaveTerminalConfig stores a terminal configuration patch. The renderer
+// applies font and copy-on-select to its xterm panes; shell and scrollback
+// changes apply when a terminal starts.
+func (s *Settings) SaveTerminalConfig(patch TerminalConfigPatch) (TerminalConfig, error) {
+	if err := s.app.prefs.SetTerminal(patch); err != nil {
+		return TerminalConfig{}, err
+	}
+	return s.app.prefs.Terminal(), nil
+}
+
 func (s *Settings) MaxToolRounds() int { return s.app.prefs.MaxToolRounds() }
 
 func (s *Settings) SetMaxToolRounds(rounds int) (int, error) {

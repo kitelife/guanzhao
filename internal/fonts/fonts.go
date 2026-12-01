@@ -1,6 +1,7 @@
 package fonts
 
 import (
+	"encoding/base64"
 	"errors"
 	"io/fs"
 	"os"
@@ -21,6 +22,50 @@ type Fonts struct {
 }
 
 func New() *Fonts { return &Fonts{} }
+
+// FontData is a font file for the WebView to register with @font-face.
+type FontData struct {
+	Family string `json:"family"`
+	Data   string `json:"data"`
+	Format string `json:"format"`
+}
+
+// Load returns a family's default face for the renderer to register itself.
+// User-installed fonts are not always reachable from the WebView's font
+// service, and measuring a fallback family gives xterm a wrong cell width.
+func (f *Fonts) Load(family string) (FontData, error) {
+	name := strings.TrimSpace(family)
+	if name == "" || strings.ContainsAny(name, ",\n\r") {
+		return FontData{}, errors.New("字体名无效")
+	}
+	path, err := platformFontFile(name)
+	if err != nil {
+		return FontData{}, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return FontData{}, err
+	}
+	if info.Size() <= 0 || info.Size() > 32<<20 {
+		return FontData{}, errors.New("字体文件过大")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return FontData{}, err
+	}
+	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	switch format {
+	case "ttf":
+		format = "truetype"
+	case "otf":
+		format = "opentype"
+	}
+	return FontData{
+		Family: name,
+		Data:   base64.StdEncoding.EncodeToString(data),
+		Format: format,
+	}, nil
+}
 
 // List returns the sorted system font families; the scan runs once and later calls reuse
 // the cache.

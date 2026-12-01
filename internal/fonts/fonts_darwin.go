@@ -4,6 +4,7 @@ package fonts
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"sync"
 
@@ -17,13 +18,17 @@ import (
 const cfStringEncodingUTF8 = 0x08000100
 
 type coreTextFonts struct {
-	release      func(cf uintptr)
-	arrayCount   func(array uintptr) int
-	arrayAt      func(array uintptr, index int) uintptr
-	stringLength func(s uintptr) int
-	stringMax    func(length int, encoding uint32) int
-	stringGet    func(s uintptr, buf *byte, size int, encoding uint32) bool
-	copyFamilies func() uintptr
+	release       func(cf uintptr)
+	arrayCount    func(array uintptr) int
+	arrayAt       func(array uintptr, index int) uintptr
+	stringLength  func(s uintptr) int
+	stringMax     func(length int, encoding uint32) int
+	stringGet     func(s uintptr, buf *byte, size int, encoding uint32) bool
+	createString  func(alloc uintptr, cstr *byte, encoding uint32) uintptr
+	urlPath       func(url uintptr, style int64) uintptr
+	copyFamilies  func() uintptr
+	createFont    func(name uintptr, size float64, matrix uintptr) uintptr
+	copyAttribute func(font uintptr, attribute uintptr) uintptr
 }
 
 var (
@@ -96,8 +101,12 @@ func loadCoreText() *coreTextFonts {
 		{core, &ct.stringLength, "CFStringGetLength"},
 		{core, &ct.stringMax, "CFStringGetMaximumSizeForEncoding"},
 		{core, &ct.stringGet, "CFStringGetCString"},
+		{core, &ct.createString, "CFStringCreateWithCString"},
+		{core, &ct.urlPath, "CFURLCopyFileSystemPath"},
 		// The returned array carries a +1 reference; the caller must release it.
 		{text, &ct.copyFamilies, "CTFontManagerCopyAvailableFontFamilyNames"},
+		{text, &ct.createFont, "CTFontCreateWithName"},
+		{text, &ct.copyAttribute, "CTFontCopyAttribute"},
 	} {
 		ptr, err := purego.Dlsym(f.lib, f.name)
 		if err != nil || ptr == 0 {
@@ -106,4 +115,59 @@ func loadCoreText() *coreTextFonts {
 		purego.RegisterFunc(f.fn, ptr)
 	}
 	return ct
+}
+
+// platformFontFile returns where the family's default face lives, for loading
+// a user font into the WebView, which cannot always reach ~/Library/Fonts on
+// its own.
+func platformFontFile(family string) (string, error) {
+	coreTextOnce.Do(func() { coreText = loadCoreText() })
+	ct := coreText
+	if ct == nil || ct.createString == nil || ct.createFont == nil ||
+		ct.copyAttribute == nil {
+		return "", errors.New("CoreText 不可用")
+	}
+	name := append([]byte(family), 0)
+	cfName := ct.createString(0, &name[0], cfStringEncodingUTF8)
+	if cfName == 0 {
+		return "", errors.New("无法创建字体名")
+	}
+	defer ct.release(cfName)
+	font := ct.createFont(cfName, 16, 0)
+	if font == 0 {
+		return "", errors.New("找不到字体")
+	}
+	defer ct.release(font)
+	attrName := append([]byte("NSCTFontFileURLAttribute"), 0)
+	cfAttr := ct.createString(0, &attrName[0], cfStringEncodingUTF8)
+	if cfAttr == 0 {
+		return "", errors.New("无法创建字体属性")
+	}
+	defer ct.release(cfAttr)
+	url := ct.copyAttribute(font, cfAttr)
+	if url == 0 {
+		return "", errors.New("字体没有文件")
+	}
+	defer ct.release(url)
+	cfPath := ct.urlPath(url, 0) // kCFURLPOSIXPathStyle
+	if cfPath == 0 {
+		return "", errors.New("字体没有路径")
+	}
+	defer ct.release(cfPath)
+	size := ct.stringMax(ct.stringLength(cfPath), cfStringEncodingUTF8) + 1
+	if size <= 1 || size > 4096 {
+		return "", errors.New("字体路径无效")
+	}
+	buf := make([]byte, size)
+	if !ct.stringGet(cfPath, &buf[0], size, cfStringEncodingUTF8) {
+		return "", errors.New("无法读取字体路径")
+	}
+	if end := bytes.IndexByte(buf, 0); end >= 0 {
+		buf = buf[:end]
+	}
+	path := strings.TrimSpace(string(buf))
+	if path == "" {
+		return "", errors.New("字体路径为空")
+	}
+	return path, nil
 }

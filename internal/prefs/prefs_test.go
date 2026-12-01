@@ -172,3 +172,43 @@ func TestProviderKeyFallbackWhenKeychainUnavailable(t *testing.T) {
 
 func strPtr(v string) *string { return &v }
 func intPtr(v int) *int       { return &v }
+
+func TestTerminalPreference(t *testing.T) {
+	dir := t.TempDir()
+	prefs := newPreferencesWithSecrets(dir, &memorySecrets{})
+	got := prefs.Terminal()
+	if got.FontSize != defaultTerminalFontSize || got.ScrollbackMB != defaultTerminalScrollback || got.Cursor != TerminalCursorBlock {
+		t.Fatalf("terminal defaults = %+v", got)
+	}
+	if err := prefs.SetTerminal(model.TerminalConfigPatch{
+		Shell:        strPtr(" /bin/zsh "),
+		FontFamily:   strPtr("JetBrains Mono, monospace"),
+		FontSize:     intPtr(18),
+		Cursor:       strPtr("bar"),
+		ScrollbackMB: intPtr(25),
+		CopyOnSelect: boolPtr(true),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := prefs.SetTerminalPanelHeight(420); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := newPreferencesWithSecrets(dir, &memorySecrets{})
+	got = reloaded.Terminal()
+	if got.Shell != "/bin/zsh" || got.FontSize != 18 || got.Cursor != TerminalCursorBar ||
+		got.ScrollbackMB != 25 || !got.CopyOnSelect {
+		t.Fatalf("persisted terminal config = %+v", got)
+	}
+	if height := reloaded.TerminalPanelHeight(); height != 420 {
+		t.Fatalf("persisted panel height = %d", height)
+	}
+	if err := reloaded.SetTerminal(model.TerminalConfigPatch{FontSize: intPtr(1000), ScrollbackMB: intPtr(-1), Cursor: strPtr("beam")}); err == nil {
+		t.Fatal("invalid cursor accepted")
+	}
+	clamped := reloaded.Terminal()
+	if clamped.FontSize != 18 || clamped.ScrollbackMB != 25 {
+		t.Fatalf("invalid patch changed config = %+v", clamped)
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }

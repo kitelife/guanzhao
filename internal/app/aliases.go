@@ -67,6 +67,11 @@ type (
 	EmbeddingTestResult  = model.EmbeddingTestResult
 	EmbeddingPrefs       = model.EmbeddingPrefs
 	ProviderPrefs        = model.ProviderPrefs
+
+	TerminalConfig      = model.TerminalConfig
+	TerminalConfigPatch = model.TerminalConfigPatch
+	TerminalStatus      = model.TerminalStatus
+	TerminalFrame       = model.TerminalFrame
 )
 
 type (

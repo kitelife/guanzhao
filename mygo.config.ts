@@ -11,4 +11,6 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "ui/src/mygo.ts",
   out: "build",
+  // The terminal plugin loads libghostty-vt, which needs macOS 13 or later.
+  macOS: { minimumSystemVersion: "13.0" },
 });

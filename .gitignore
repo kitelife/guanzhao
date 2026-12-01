@@ -4,6 +4,7 @@ out/
 release/
 build/
 .gocache/
+.gomodcache/
 .gotmp/
 .mygo/
 *.log

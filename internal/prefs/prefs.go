@@ -24,6 +24,8 @@ type prefsFile struct {
 	Font model.FontConfig `json:"font"`
 	// MaxToolRounds is the maximum number of consecutive read-only tool calls the model may make.
 	MaxToolRounds int `json:"maxToolRounds"`
+	// Terminal holds the integrated terminal's configuration and panel height.
+	Terminal model.TerminalPrefs `json:"terminal"`
 	// Keys are stored in the system keychain when possible; if the keychain is unavailable
 	// (e.g., Linux without libsecret), they fall back to these fields.
 	APIKeyFallback         string `json:"apiKey,omitempty"`
@@ -78,6 +80,20 @@ const (
 	defaultToolRounds = 16
 	minToolRounds     = 1
 	maxToolRounds     = 50
+
+	// Terminal defaults and bounds.
+	defaultTerminalFontSize   = 13
+	minTerminalFontSize       = 9
+	maxTerminalFontSize       = 32
+	defaultTerminalScrollback = 10
+	minTerminalScrollback     = 1
+	maxTerminalScrollback     = 100
+	defaultTerminalPanel      = 260
+	minTerminalPanel          = 120
+	maxTerminalPanel          = 1000
+	TerminalCursorBlock       = "block"
+	TerminalCursorBar         = "bar"
+	TerminalCursorUnderline   = "underline"
 )
 
 func defaultProvider() model.ProviderPrefs {
@@ -94,6 +110,7 @@ func newPreferencesWithSecrets(userData string, secret secretStore) *Preferences
 	p.data.Embedding = model.EmbeddingPrefs{Mode: embeddingModeRemote, Endpoint: defaultEndpoint, Model: defaultModel, BatchSize: 32}
 	p.data.Provider = defaultProvider()
 	p.data.MaxToolRounds = defaultToolRounds
+	p.data.Terminal = normalizeTerminalPrefs(model.TerminalPrefs{})
 	if userData != "" {
 		p.file = filepath.Join(userData, "preferences.json")
 	}
@@ -146,6 +163,7 @@ func (p *Preferences) load() {
 	} else if parsed.MaxToolRounds > maxToolRounds {
 		parsed.MaxToolRounds = maxToolRounds
 	}
+	parsed.Terminal = normalizeTerminalPrefs(parsed.Terminal)
 	p.data = parsed
 	// Key lookup: keychain first, then file fallback.
 	if secret, err := p.secret.Get(embeddingKeyName); err == nil && len(secret) > 0 {
@@ -371,6 +389,124 @@ func (p *Preferences) SetMaxToolRounds(rounds int) error {
 	p.data.MaxToolRounds = rounds
 	p.saveLocked()
 	return nil
+}
+
+// Terminal returns the terminal configuration.
+func (p *Preferences) Terminal() model.TerminalConfig {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.data.Terminal.TerminalConfig
+}
+
+// TerminalPanelHeight returns the height of the terminal panel in DIPs.
+func (p *Preferences) TerminalPanelHeight() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return normalizeTerminalPanel(p.data.Terminal.PanelHeight)
+}
+
+// SetTerminalPanelHeight remembers the height of the terminal panel.
+func (p *Preferences) SetTerminalPanelHeight(height int) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.data.Terminal.PanelHeight = normalizeTerminalPanel(height)
+	p.saveLocked()
+	return nil
+}
+
+// SetTerminal applies a terminal configuration patch.
+func (p *Preferences) SetTerminal(patch model.TerminalConfigPatch) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	next := p.data.Terminal
+	if patch.Shell != nil {
+		next.Shell = clampTerminalText(*patch.Shell, 500)
+	}
+	if patch.FontFamily != nil {
+		next.FontFamily = clampTerminalText(*patch.FontFamily, 200)
+	}
+	if patch.FontSize != nil {
+		if *patch.FontSize == 0 {
+			next.FontSize = defaultTerminalFontSize
+		} else {
+			next.FontSize = clampInt(*patch.FontSize, minTerminalFontSize, maxTerminalFontSize)
+		}
+	}
+	if patch.Cursor != nil {
+		cursor := strings.ToLower(strings.TrimSpace(*patch.Cursor))
+		switch cursor {
+		case "", TerminalCursorBlock, TerminalCursorBar, TerminalCursorUnderline:
+			next.Cursor = cursor
+		default:
+			return errors.New("终端光标只能是 block、bar 或 underline")
+		}
+	}
+	if patch.ScrollbackMB != nil {
+		if *patch.ScrollbackMB == 0 {
+			next.ScrollbackMB = defaultTerminalScrollback
+		} else {
+			next.ScrollbackMB = clampInt(*patch.ScrollbackMB, minTerminalScrollback, maxTerminalScrollback)
+		}
+	}
+	if patch.CopyOnSelect != nil {
+		next.CopyOnSelect = *patch.CopyOnSelect
+	}
+	if patch.ShellIntegration != nil {
+		next.ShellIntegration = *patch.ShellIntegration
+	}
+	p.data.Terminal = normalizeTerminalPrefs(next)
+	p.saveLocked()
+	return nil
+}
+
+func normalizeTerminalPrefs(prefs model.TerminalPrefs) model.TerminalPrefs {
+	if prefs.FontSize == 0 {
+		prefs.FontSize = defaultTerminalFontSize
+	} else {
+		prefs.FontSize = clampInt(prefs.FontSize, minTerminalFontSize, maxTerminalFontSize)
+	}
+	if prefs.ScrollbackMB == 0 {
+		prefs.ScrollbackMB = defaultTerminalScrollback
+	} else {
+		prefs.ScrollbackMB = clampInt(prefs.ScrollbackMB, minTerminalScrollback, maxTerminalScrollback)
+	}
+	switch strings.ToLower(strings.TrimSpace(prefs.Cursor)) {
+	case TerminalCursorBar:
+		prefs.Cursor = TerminalCursorBar
+	case TerminalCursorUnderline:
+		prefs.Cursor = TerminalCursorUnderline
+	default:
+		prefs.Cursor = TerminalCursorBlock
+	}
+	prefs.Shell = clampTerminalText(prefs.Shell, 500)
+	prefs.FontFamily = clampTerminalText(prefs.FontFamily, 200)
+	prefs.PanelHeight = normalizeTerminalPanel(prefs.PanelHeight)
+	return prefs
+}
+
+func normalizeTerminalPanel(height int) int {
+	if height == 0 {
+		return defaultTerminalPanel
+	}
+	return clampInt(height, minTerminalPanel, maxTerminalPanel)
+}
+
+func clampInt(value, lo, hi int) int {
+	if value < lo {
+		return lo
+	}
+	if value > hi {
+		return hi
+	}
+	return value
+}
+
+func clampTerminalText(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	if len(text) > limit {
+		text = text[:limit]
+	}
+	return text
 }
 
 func clampFontName(name string) string {

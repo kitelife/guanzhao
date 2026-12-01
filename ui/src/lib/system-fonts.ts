@@ -7,7 +7,21 @@
 import { isMyGo } from "mygo-runtime";
 import { Fonts } from "../mygo";
 
-export async function listSystemFonts(): Promise<string[]> {
+let cached: Promise<string[]> | null = null;
+
+export function listSystemFonts(): Promise<string[]> {
+  if (!cached) cached = loadSystemFonts();
+  return cached;
+}
+
+/** Warms the list as Settings opens, before the font tab is shown. */
+export function preloadSystemFonts(): void {
+  void listSystemFonts().catch(() => {
+    /* the picker still offers manual entry */
+  });
+}
+
+async function loadSystemFonts(): Promise<string[]> {
   if (!isMyGo()) return [];
   const families = await Fonts.list();
   const seen = new Map<string, string>();

@@ -1,7 +1,9 @@
-//go:build !(darwin && (amd64 || arm64))
+//go:build !darwin || (!amd64 && !arm64)
 
 package fonts
 
-// platformFontFamilies has no native font engine to call on this platform; the directory
-// scan in fonts.go covers the remaining platforms.
-func platformFontFamilies() []string { return nil }
+import "errors"
+
+func platformFontFile(family string) (string, error) {
+	return "", errors.New("当前系统不支持从字体库读取文件")
+}

@@ -8,6 +8,7 @@ import { isCancellationReason } from "../lib/errors";
 import { cachedTabLayout, saveTabLayout, type TabLayout } from "../lib/tab-layout";
 import { cachedProjects, saveProjects, type ProjectTab } from "../lib/projects";
 import { findEnclosingSymbol } from "../lib/ask-scope";
+import { DEFAULT_TERMINAL_CONFIG } from "../lib/terminal";
 import {
   cachedShortcuts,
   defaultShortcuts,
@@ -28,6 +29,8 @@ import type {
   Range,
   ReadingProjectState,
   SymbolNode,
+  TerminalConfig,
+  TerminalStatus,
   TextDocument,
   TextSearchMatch,
   WorkspaceChanges,
@@ -169,6 +172,15 @@ interface AppState {
   /** Editor tab strip: one scrolling row or wrapped rows (both compact). */
   tabLayout: TabLayout;
   setTabLayout: (layout: TabLayout) => void;
+  /** Integrated terminal panel: open state, active project and shell state. */
+  terminal: TerminalStatus;
+  terminalConfig: TerminalConfig;
+  setTerminalStatus: (status: TerminalStatus) => void;
+  setTerminalConfig: (config: TerminalConfig) => void;
+  setTerminalPanelHeight: (height: number) => void;
+  syncTerminal: () => Promise<void>;
+  syncTerminalConfig: () => Promise<void>;
+  toggleTerminal: () => Promise<void>;
   /** App-level keyboard shortcuts (user configurable). */
   shortcuts: ShortcutMap;
   setShortcut: (action: ShortcutAction, value: ShortcutBinding) => void;
@@ -366,6 +378,8 @@ export const useApp = create<AppState>((set, get) => ({
   noteDraft: null,
   theme: cachedTheme(),
   fonts: cachedFonts(),
+  terminal: { open: false, rootPath: "", running: false, panelHeight: 260 },
+  terminalConfig: DEFAULT_TERMINAL_CONFIG,
   tabLayout: cachedTabLayout(),
   shortcuts: cachedShortcuts(),
   monacoStatus: "",
@@ -518,6 +532,11 @@ export const useApp = create<AppState>((set, get) => ({
     const remaining = get().projects.filter((project) => project.rootPath !== rootPath);
     saveProjects(remaining, get().rootPath);
     set({ projects: remaining });
+    try {
+      await window.guanzhao.terminal.dispose(rootPath);
+    } catch {
+      /* the terminal's process may already be gone */
+    }
   },
 
   restoreReading: async () => {
@@ -1274,6 +1293,44 @@ export const useApp = create<AppState>((set, get) => ({
     const shortcuts = defaultShortcuts();
     saveShortcuts(shortcuts);
     set({ shortcuts });
+  },
+
+  setTerminalStatus: (terminal) => set({ terminal }),
+
+  setTerminalConfig: (terminalConfig) => set({ terminalConfig }),
+
+  setTerminalPanelHeight: (height) =>
+    set((state) => ({ terminal: { ...state.terminal, panelHeight: height } })),
+
+  syncTerminal: async () => {
+    try {
+      set({ terminal: await window.guanzhao.terminal.status() });
+    } catch {
+      /* keep the last known state */
+    }
+  },
+
+  syncTerminalConfig: async () => {
+    try {
+      set({ terminalConfig: await window.guanzhao.settings.terminalConfig() });
+    } catch {
+      /* keep the default configuration */
+    }
+  },
+
+  toggleTerminal: async () => {
+    if (!get().rootPath) {
+      get().reportNotice("请先打开一个项目，再使用终端", "info");
+      return;
+    }
+    try {
+      set({ terminal: await window.guanzhao.terminal.toggle() });
+    } catch (err) {
+      const message = (err as Error).message || "终端启动失败";
+      if (message.includes("cancelled")) return;
+      get().reportNotice(message);
+      await get().syncTerminal();
+    }
   },
 
   syncTheme: async () => {

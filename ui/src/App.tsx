@@ -12,6 +12,7 @@ import { NoticeBell, NoticeToasts } from "./components/layout/NoticeCenter";
 import { ProjectTabs } from "./components/layout/ProjectTabs";
 import { SearchResultsPanel } from "./components/search/SearchResultsPanel";
 import { SettingsPane } from "./components/settings/SettingsPane";
+import { TerminalDock } from "./components/terminal/TerminalDock";
 import { appEvents } from "./api/bridge";
 import { isCancellationReason, isCancellationText } from "./lib/errors";
 import { matchesShortcut } from "./lib/shortcuts";
@@ -76,6 +77,10 @@ export default function App() {
   const syncFonts = useApp((s) => s.syncFonts);
   const restoreReading = useApp((s) => s.restoreReading);
   const flushReading = useApp((s) => s.flushReading);
+  const terminalOpen = useApp((s) => s.terminal.open);
+  const toggleTerminal = useApp((s) => s.toggleTerminal);
+  const syncTerminal = useApp((s) => s.syncTerminal);
+  const syncTerminalConfig = useApp((s) => s.syncTerminalConfig);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [chatWidthPct, setChatWidthPct] = useState(initialChatWidthPct);
@@ -113,7 +118,9 @@ export default function App() {
     void syncTheme();
     void syncFonts();
     void restoreReading();
-  }, [syncTheme, syncFonts, restoreReading]);
+    void syncTerminal();
+    void syncTerminalConfig();
+  }, [syncTheme, syncFonts, restoreReading, syncTerminal, syncTerminalConfig]);
 
   useEffect(() => {
     const flush = () => {
@@ -229,6 +236,7 @@ export default function App() {
       window.guanzhao.lsp.onDiagnostics(handleDiagnosticsEvent),
       window.guanzhao.workspace.onChanged(handleWorkspaceChange),
       window.guanzhao.notes.onChanged(() => void refreshNotes()),
+      window.guanzhao.terminal.onChanged((status) => useApp.getState().setTerminalStatus(status)),
     ];
     return () => unsubs.forEach((u) => u());
   }, [
@@ -281,6 +289,19 @@ export default function App() {
             {indexLabel}
           </span>
         )}
+        <button
+          className={terminalOpen ? "ghost icon-button active" : "ghost icon-button"}
+          title={terminalOpen ? "收起终端" : "打开终端"}
+          aria-label={terminalOpen ? "收起终端" : "打开终端"}
+          aria-pressed={terminalOpen}
+          disabled={!rootPath}
+          onClick={() => void toggleTerminal()}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+            <path d="M7.5 9.5l3 2.5-3 2.5M12.5 14.5h4" />
+          </svg>
+        </button>
         <NoticeBell />
         <button
           ref={settingsButtonRef}
@@ -320,6 +341,7 @@ export default function App() {
             </main>
           </div>
           <SearchResultsPanel />
+          <TerminalDock />
         </div>
         <div
           className="chat-resizer"

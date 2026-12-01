@@ -16,9 +16,10 @@ import type {
   NoteUpdateInput,
   ProviderConfigPatch,
   ProviderTestInput,
+  TerminalStatus,
   WorkspaceChanges,
 } from "@guanzhao/protocol";
-import { Chat, Index, Lsp, Notes, Reading, Settings, Workspace, events } from "../mygo";
+import { Chat, Index, Lsp, Notes, Reading, Settings, Terminal, Workspace, events } from "../mygo";
 import type { FileNode } from "@guanzhao/protocol";
 import { outlineService } from "../lib/outline";
 
@@ -69,6 +70,19 @@ const api: GuanzhaoAPI = {
     onProgress: (cb: (progress: IndexProgressEvent) => void) =>
       events.indexProgress.on((progress) => cb(progress as unknown as IndexProgressEvent)),
   },
+  terminal: {
+    status: () => Terminal.status(),
+    toggle: () => Terminal.toggle(),
+    close: () => Terminal.close(),
+    restart: () => Terminal.restart(),
+    dispose: (rootPath) => Terminal.dispose(rootPath),
+    read: (rootPath) => Terminal.read(rootPath),
+    send: (rootPath, data) => Terminal.send(rootPath, data),
+    resize: (rootPath, cols, rows) => Terminal.resize(rootPath, cols, rows),
+    reset: (rootPath) => Terminal.reset(rootPath),
+    setPanelHeight: (height) => Terminal.setPanelHeight(height),
+    onChanged: (cb) => events.terminalChanged.on((status) => cb(status as TerminalStatus)),
+  },
   settings: {
     theme: () => Settings.theme(),
     setTheme: (theme) => Settings.setTheme(theme),
@@ -112,6 +126,8 @@ const api: GuanzhaoAPI = {
         apiKey: input?.apiKey ?? "",
       }),
     rebuildEmbeddings: () => Settings.rebuildEmbeddings(),
+    terminalConfig: () => Settings.terminalConfig(),
+    saveTerminalConfig: (patch) => Settings.saveTerminalConfig(patch),
   },
   notes: {
     list: (path?: string) => Notes.list(path ?? ""),

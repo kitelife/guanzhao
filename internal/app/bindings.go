@@ -71,6 +71,31 @@ func (a chatAPI) SaveAssistant(sessionID, content string) {
 	a.app.chat.SaveAssistant(sessionID, content)
 }
 
+type terminalAPI struct{ app *App }
+
+func (a terminalAPI) Status() TerminalStatus { return a.app.terminal.Status() }
+func (a terminalAPI) Read(rootPath string) TerminalFrame {
+	return a.app.terminal.Read(rootPath)
+}
+func (a terminalAPI) Send(rootPath, data string) error {
+	return a.app.terminal.Send(rootPath, data)
+}
+func (a terminalAPI) Resize(rootPath string, cols, rows int) error {
+	return a.app.terminal.Resize(rootPath, cols, rows)
+}
+func (a terminalAPI) Reset(rootPath string)     { a.app.terminal.Reset(rootPath) }
+func (a terminalAPI) SetPanelHeight(height int) { a.app.terminal.SetPanelHeight(height) }
+func (a terminalAPI) Toggle(ctx context.Context) (TerminalStatus, error) {
+	return a.app.terminal.Toggle(ctx)
+}
+func (a terminalAPI) Close(ctx context.Context) (TerminalStatus, error) {
+	return a.app.terminal.Close(ctx)
+}
+func (a terminalAPI) Restart(ctx context.Context) (TerminalStatus, error) {
+	return a.app.terminal.Restart(ctx)
+}
+func (a terminalAPI) Dispose(rootPath string) error { return a.app.terminal.Dispose(rootPath) }
+
 type lspAPI struct{ app *App }
 
 func (a lspAPI) Hover(ctx context.Context, relPath string, pos Position) (*HoverInfo, error) {
@@ -100,6 +125,10 @@ func (a settingsAPI) SetTheme(ctx context.Context, theme string) (string, error)
 func (a settingsAPI) Fonts() FontConfig { return a.app.settings.Fonts() }
 func (a settingsAPI) SetFonts(patch FontConfigPatch) (FontConfig, error) {
 	return a.app.settings.SetFonts(patch)
+}
+func (a settingsAPI) TerminalConfig() TerminalConfig { return a.app.settings.TerminalConfig() }
+func (a settingsAPI) SaveTerminalConfig(patch TerminalConfigPatch) (TerminalConfig, error) {
+	return a.app.settings.SaveTerminalConfig(patch)
 }
 func (a settingsAPI) MaxToolRounds() int { return a.app.settings.MaxToolRounds() }
 func (a settingsAPI) SetMaxToolRounds(rounds int) (int, error) {
@@ -153,6 +182,7 @@ func (a *App) Bindables() []Bindable {
 		{"Chat", chatAPI{a}},
 		{"Lsp", lspAPI{a}},
 		{"Index", indexAPI{a}},
+		{"Terminal", terminalAPI{a}},
 		{"Settings", settingsAPI{a}},
 		{"Fonts", a.fonts},
 	}

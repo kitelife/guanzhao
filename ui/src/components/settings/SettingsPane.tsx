@@ -7,6 +7,7 @@ import { useApp } from "../../stores/app";
 import { Field, SectionHead } from "./primitives";
 import { EmbeddingSection, type EmbeddingDraft } from "./EmbeddingSection";
 import { ShortcutSettings } from "./ShortcutSettings";
+import { TerminalSection } from "./TerminalSection";
 import {
   defaultFontSize,
   defaultFontStack,
@@ -36,6 +37,7 @@ interface ProviderDraft {
 type SectionID =
   | "appearance"
   | "shortcuts"
+  | "terminal"
   | "lsp"
   | "model"
   | "providers"
@@ -45,6 +47,7 @@ type SectionID =
 const SECTIONS: { id: SectionID; label: string }[] = [
   { id: "appearance", label: "外观与字体" },
   { id: "shortcuts", label: "快捷键" },
+  { id: "terminal", label: "终端" },
   { id: "lsp", label: "语言服务" },
   { id: "model", label: "模型与对话" },
   { id: "providers", label: "上下文提供者" },
@@ -648,6 +651,8 @@ export function SettingsPane({
               )}
 
               {section === "shortcuts" && <ShortcutSettings />}
+
+              {section === "terminal" && <TerminalSection />}
 
               {section === "lsp" && (
                 <section className="settings-section">

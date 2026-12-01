@@ -30,6 +30,7 @@ var (
 	notesChangedEvent     = mygo.NewEvent[bool]("notes:changed")
 	openProjectEvent      = mygo.NewEvent[bool]("project:open")
 	workspaceChangedEvent = mygo.NewEvent[WorkspaceChanges]("workspace:changed")
+	terminalChangedEvent  = mygo.NewEvent[TerminalStatus]("terminal:changed")
 )
 
 // App wires up all services and the window.
@@ -45,6 +46,7 @@ type App struct {
 	lsp        *Lsp
 	settings   *Settings
 	fonts      *Fonts
+	terminal   *TerminalService
 
 	mu      sync.Mutex
 	win     *mygo.Window
@@ -70,6 +72,7 @@ func New() *App {
 	a.lsp = lsp.New()
 	a.settings = &Settings{app: a}
 	a.fonts = fonts.New()
+	a.terminal = newTerminalService(a)
 
 	a.chat = NewChat(a, newChatStore(userData), newSessionLog(filepath.Join(userData, "sessions")))
 	a.chat.SetEmitter(func(event ChatStreamEvent) { _ = chatEvent.Broadcast(event) })
@@ -114,6 +117,7 @@ func (a *App) onWorkspaceOpened(root string) {
 	a.chat.SetWorkspace(context.Background(), root, filepath.Join(a.userData, "index"))
 	a.index.Attach(context.Background(), a.userData, a.emitIndexProgress)
 	a.startWorkspaceWatch(root)
+	a.terminal.SyncWorkspace(root)
 }
 
 func (a *App) startWorkspaceWatch(root string) {
@@ -231,6 +235,10 @@ func (a *App) createWindow() {
 	})
 }
 
+func (a *App) emitTerminalStatus(status TerminalStatus) {
+	_ = terminalChangedEvent.Broadcast(status)
+}
+
 // showMainWindow brings the window back from the menu bar icon or the Dock.
 func (a *App) showMainWindow() {
 	a.mu.Lock()
@@ -280,6 +288,10 @@ func (a *App) installMenu() {
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Label: "视图", Submenu: []*mygo.MenuItem{
+			{Label: "终端", Accelerator: "CmdOrCtrl+`", Click: func(*mygo.MenuItem, *mygo.Window) {
+				_, _ = a.terminal.Toggle(context.Background())
+			}},
+			mygo.Separator(),
 			{Role: mygo.RoleReload},
 			{Role: mygo.RoleForceReload},
 			{Role: mygo.RoleToggleDevTools},
@@ -324,6 +336,7 @@ func (a *App) registerLifecycle() {
 
 func (a *App) shutdown() {
 	a.stopWorkspaceWatch()
+	a.terminal.CloseAll()
 	a.embedMu.Lock()
 	manager := a.embedLocal
 	a.embedLocal = nil

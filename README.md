@@ -11,7 +11,7 @@
   <p>
     <img src="https://img.shields.io/badge/macOS-Desktop-1F2933?logo=apple&logoColor=white" alt="macOS">
     <img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27">
-    <img src="https://img.shields.io/badge/mygo-0.8-2F6F73" alt="mygo 0.8">
+    <img src="https://img.shields.io/badge/mygo-0.10-2F6F73" alt="mygo 0.10">
     <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" alt="React 19">
     <img src="https://img.shields.io/badge/Monaco-0.58-4B6A88" alt="Monaco 0.58">
     <img src="https://img.shields.io/badge/tree--sitter-0.25-3E7C59" alt="tree-sitter 0.25">
@@ -93,10 +93,18 @@ IDE 擅长编辑、运行与调试，但面对一个陌生仓库，「看懂」�
 - **通知中心**：错误、警告与提示统一进标题栏铃铛，toast 即时反馈；取消类请求（切换文档、请求过期）不计为故障
 - **托盘与窗口**：菜单栏托盘常驻，关闭窗口隐藏到托盘、点击唤回、右键退出；自绘标题栏（hiddenInset）整合项目标签与通知入口
 
+### 集成终端
+
+- **跟着项目走**：每个项目一个独立 Shell，打开时从项目根目录启动；切换项目即切换到该项目的终端，关闭项目标签时一并结束其 Shell
+- **默认收起**：标题栏的终端按钮与「视图 → 终端」（``Cmd/Ctrl + ` ``）随时开关；面板停靠在代码区底部，不占用右侧「提问 / 笔记」列，高度可拖动并记住
+- **页面内渲染**：Shell、PTY 与终端状态由 mygo 官方终端插件负责（Ghostty 的 `libghostty-vt`），通过 `Mirror` 把 VT 帧交给页面内的 xterm.js 渲染；终端就是 WebView 布局的一部分，不再依赖第二个原生窗口
+- **完整终端能力**：256 色 / 真彩色、鼠标上报、超链接、回滚缓冲、输入法与宽字符；每个项目保留独立的 xterm 实例，切回项目时历史仍在
+- **可配置**：设置 → 终端可调整 Shell、字体与字号、光标形状、回滚缓冲、选中即复制与 zsh 提示符集成；显示相关设置对运行中的终端即时生效
+
 ### 单二进制，无外部运行时
 
 - 基于 [mygo](https://github.com/egoist/mygo)（Go + 系统 WebView），纯 Go、无 cgo；不内嵌 Chromium / Node，也不依赖 pi CLI
-- macOS `.app` 约 **49MB**（含 tree-sitter 语法与 Monaco 前端）
+- macOS `.app` 约 **59MB**（含 tree-sitter 语法、Monaco 前端与终端插件的 libghostty-vt）
 - 模型接入由应用自带的 Go 客户端完成：Anthropic Messages API 与 OpenAI 兼容 Chat Completions
 - 应用二进制同时是一个 stdio **MCP server**（`观照 mcp`），可把只读代码工具复用到其它 MCP 客户端
 
@@ -219,7 +227,7 @@ docs/                    设计文档与 ADR
 ## 打包与分发
 
 ```bash
-bun run build                                          # → build/darwin-arm64/观照.app（≈49MB）
+bun run build                                          # → build/darwin-arm64/观照.app（≈59MB）
 bun node_modules/mygo-cli/bin/mygo.js build -skip-dmg  # 受限环境只出 .app
 bun node_modules/mygo-cli/bin/mygo.js build -platform darwin/universal
 ```

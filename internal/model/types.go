@@ -440,3 +440,60 @@ type ProviderPrefs struct {
 	Model         string `json:"model"`
 	ContextWindow int    `json:"contextWindow"`
 }
+
+// TerminalConfig is the terminal's user configuration. Empty values keep the
+// terminal plugin's defaults (the login shell, the system monospaced font).
+type TerminalConfig struct {
+	// Shell runs instead of the user's login shell, e.g. "/bin/zsh".
+	Shell string `json:"shell"`
+	// FontFamily is a family list as CSS takes it; empty uses the system's
+	// monospaced font.
+	FontFamily string `json:"fontFamily"`
+	// FontSize is in DIPs; 0 uses the plugin's default (13).
+	FontSize int `json:"fontSize"`
+	// Cursor is "block", "bar" or "underline"; empty uses "block".
+	Cursor string `json:"cursor"`
+	// ScrollbackMB is how much output to keep above the screen; 0 uses 10.
+	ScrollbackMB int `json:"scrollbackMb"`
+	// CopyOnSelect copies a selection to the clipboard as it ends.
+	CopyOnSelect bool `json:"copyOnSelect"`
+	// ShellIntegration marks zsh prompts so resizing clears the old layout.
+	ShellIntegration bool `json:"shellIntegration"`
+}
+
+// TerminalConfigPatch updates only the provided fields.
+type TerminalConfigPatch struct {
+	Shell            *string `json:"shell,omitempty"`
+	FontFamily       *string `json:"fontFamily,omitempty"`
+	FontSize         *int    `json:"fontSize,omitempty"`
+	Cursor           *string `json:"cursor,omitempty"`
+	ScrollbackMB     *int    `json:"scrollbackMb,omitempty"`
+	CopyOnSelect     *bool   `json:"copyOnSelect,omitempty"`
+	ShellIntegration *bool   `json:"shellIntegration,omitempty"`
+}
+
+// TerminalStatus is the terminal panel's state, sent to the renderer and on
+// every change (opening, closing, the shell exiting, project switching).
+type TerminalStatus struct {
+	Open     bool   `json:"open"`
+	RootPath string `json:"rootPath"`
+	Running  bool   `json:"running"`
+	// PanelHeight is the terminal pane's height in CSS pixels.
+	PanelHeight int `json:"panelHeight"`
+}
+
+// TerminalFrame is what the renderer's terminal shows next: a base64 VT
+// stream since the last frame, or a full screen after reset.
+type TerminalFrame struct {
+	Data    string `json:"data"`
+	Reset   bool   `json:"reset"`
+	Running bool   `json:"running"`
+	Title   string `json:"title"`
+}
+
+// TerminalPrefs is the persisted terminal configuration plus the panel height
+// (kept apart from TerminalConfig so the renderer never edits the layout).
+type TerminalPrefs struct {
+	TerminalConfig
+	PanelHeight int `json:"panelHeight"`
+}

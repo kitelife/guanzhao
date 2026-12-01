@@ -230,6 +230,71 @@ export interface EmbeddingTestResult {
   message: string;
 }
 
+/** Integrated terminal configuration; empty values keep the plugin defaults. */
+export interface TerminalConfig {
+  /** Shell executable; empty runs the user's login shell. */
+  shell: string;
+  /** Font family list; empty uses the system monospaced font. */
+  fontFamily: string;
+  /** Font size in DIPs. */
+  fontSize: number;
+  /** "block" | "bar" | "underline" */
+  cursor: string;
+  /** Scrollback size in MB. */
+  scrollbackMb: number;
+  copyOnSelect: boolean;
+  shellIntegration: boolean;
+}
+
+export interface TerminalConfigPatch {
+  shell?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  cursor?: string;
+  scrollbackMb?: number;
+  copyOnSelect?: boolean;
+  shellIntegration?: boolean;
+}
+
+/** Terminal panel state; changes arrive on terminal:changed. */
+export interface TerminalStatus {
+  open: boolean;
+  rootPath: string;
+  running: boolean;
+  /** Height of the terminal pane in CSS pixels. */
+  panelHeight: number;
+}
+
+/** The next VT stream for the renderer's xterm, base64 encoded. */
+export interface TerminalFrame {
+  data: string;
+  reset: boolean;
+  running: boolean;
+  title: string;
+}
+
+export interface TerminalApi {
+  status(): Promise<TerminalStatus>;
+  /** Open the active project's terminal, or close the panel. */
+  toggle(): Promise<TerminalStatus>;
+  close(): Promise<TerminalStatus>;
+  /** Start the active project's shell over. */
+  restart(): Promise<TerminalStatus>;
+  /** Close a project's shell when its tab closes. */
+  dispose(rootPath: string): Promise<void>;
+  /** Pull a project's next terminal frame. */
+  read(rootPath: string): Promise<TerminalFrame>;
+  /** Send keyboard input to a project's shell. */
+  send(rootPath: string, data: string): Promise<void>;
+  /** Tell a project's shell how many cells the renderer fits. */
+  resize(rootPath: string, cols: number, rows: number): Promise<void>;
+  /** Make the next frame start a project's renderer over. */
+  reset(rootPath: string): Promise<void>;
+  /** Persist the terminal pane's height. */
+  setPanelHeight(height: number): Promise<void>;
+  onChanged(cb: (status: TerminalStatus) => void): () => void;
+}
+
 export interface SettingsApi {
   /** UI theme: "light" | "dark" */
   theme(): Promise<string>;
@@ -254,6 +319,8 @@ export interface SettingsApi {
   saveEmbeddingConfig(patch: EmbeddingConfigPatch): Promise<EmbeddingConfigView>;
   testEmbedding(input?: EmbeddingTestInput): Promise<EmbeddingTestResult>;
   rebuildEmbeddings(): Promise<void>;
+  terminalConfig(): Promise<TerminalConfig>;
+  saveTerminalConfig(patch: TerminalConfigPatch): Promise<TerminalConfig>;
 }
 
 // ---------------------------------------------------------------- Notes / annotations (M4)
@@ -544,6 +611,7 @@ export interface GuanzhaoAPI {
   chat: ChatApi;
   lsp: LspApi;
   index: IndexApi;
+  terminal: TerminalApi;
   settings: SettingsApi;
   notes: NotesApi;
 }
