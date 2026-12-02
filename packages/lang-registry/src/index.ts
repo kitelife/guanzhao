@@ -58,11 +58,8 @@ export const LANGUAGES: LanguageEntry[] = [
     extensions: [".py", ".pyi"],
     treesitterGrammar: "python",
     monacoId: "python",
-    lsp: {
-      command: "pyright-langserver",
-      args: ["--stdio"],
-      overrideKey: "lsp.python.command",
-    },
+    // The main process prefers ty and falls back to pyright-langserver when it is not on PATH.
+    lsp: { command: "ty", args: ["server"], overrideKey: "lsp.python.command" },
     symbolScopes: true,
   },
   {

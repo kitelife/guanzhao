@@ -37,7 +37,8 @@ type LanguageEntry struct {
 var Languages = []LanguageEntry{
 	{"typescript", "TypeScript", []string{".ts", ".tsx", ".mts", ".cts"}, "typescript", "typescript", []LspConfig{{"typescript-language-server", []string{"--stdio"}}}, true},
 	{"javascript", "JavaScript", []string{".js", ".jsx", ".mjs", ".cjs"}, "javascript", "javascript", []LspConfig{{"typescript-language-server", []string{"--stdio"}}}, true},
-	{"python", "Python", []string{".py", ".pyi"}, "python", "python", []LspConfig{{"pyright-langserver", []string{"--stdio"}}}, true},
+	// Python: ty 1.0 ships an LSP server and is preferred; pyright is the fallback.
+	{"python", "Python", []string{".py", ".pyi"}, "python", "python", []LspConfig{{"ty", []string{"server"}}, {"pyright-langserver", []string{"--stdio"}}}, true},
 	{"rust", "Rust", []string{".rs"}, "rust", "rust", []LspConfig{{"rust-analyzer", nil}}, true},
 	{"go", "Go", []string{".go"}, "go", "go", []LspConfig{{"gopls", nil}}, true},
 	{"java", "Java", []string{".java"}, "java", "java", []LspConfig{{"jdtls", nil}}, true},

@@ -28,6 +28,7 @@ var providerRegistry = []ContextProviderInfo{
 
 var installCommands = map[string]string{
 	"typescript-language-server": "npm i -g typescript-language-server typescript",
+	"ty":                         "curl -LsSf https://astral.sh/ty/install.sh | sh",
 	"pyright-langserver":         "npm i -g pyright",
 	"gopls":                      "go install golang.org/x/tools/gopls@latest",
 	"rust-analyzer":              "rustup component add rust-analyzer",

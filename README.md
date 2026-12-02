@@ -256,7 +256,7 @@ bun node_modules/mygo-cli/bin/mygo.js build -platform darwin/universal
 - `web-tree-sitter` 锁定 **0.25.10**：`tree-sitter-wasms` 0.1.13 的 grammar ABI 与 0.26+ 的 dylink 格式不兼容；升级 grammar 来源前不要动这个版本
 - `tree-sitter-wasms` 0.1.13 缺少 `markdown` 语法：该语言降级为整块文本索引（`scripts/sync-wasm.mjs` 会跳过缺失语法）
 - OpenAI 兼容端点按 `<base>/v1/chat/completions` 拼接（base 已含 `/v1` 或 `/chat/completions` 时不会重复）；Anthropic 按 `<base>/v1/messages`
-- LSP 沿用 PATH 检测（`typescript-language-server` / `pyright` 等），未安装时静默降级
+- LSP 沿用 PATH 检测（`typescript-language-server` / Python 优先 `ty`，回退 `pyright` 等），未安装时静默降级
 - 单文件超过 2MB 不进索引；全项目索引安全上限 5 万文件
 - 新增语言 = 在 `packages/lang-registry` 加一条数据，核心代码零改动
 

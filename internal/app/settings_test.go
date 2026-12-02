@@ -78,6 +78,54 @@ func TestLspStatusFallsBackToClangd(t *testing.T) {
 	}
 }
 
+func TestLspStatusPrefersTy(t *testing.T) {
+	var python LspServerStatus
+	for _, status := range lspStatusRowsWith(nil, fakeLookPath("ty", "pyright-langserver")) {
+		if status.LanguageID == "python" {
+			python = status
+		}
+	}
+	if python.Command != "ty" {
+		t.Fatalf("Python command = %q, want ty", python.Command)
+	}
+	if !python.Found {
+		t.Error("ty row should be found when ty is on PATH")
+	}
+}
+
+func TestLspStatusFallsBackToPyright(t *testing.T) {
+	var python LspServerStatus
+	for _, status := range lspStatusRowsWith(nil, fakeLookPath("pyright-langserver")) {
+		if status.LanguageID == "python" {
+			python = status
+		}
+	}
+	if python.Command != "pyright-langserver" {
+		t.Fatalf("Python command = %q, want pyright-langserver", python.Command)
+	}
+	if !python.Found {
+		t.Error("pyright row should be found when pyright is on PATH")
+	}
+}
+
+func TestLspStatusSuggestsTyWhenNothingInstalled(t *testing.T) {
+	var python LspServerStatus
+	for _, status := range lspStatusRowsWith(nil, fakeLookPath()) {
+		if status.LanguageID == "python" {
+			python = status
+		}
+	}
+	if python.Command != "ty" {
+		t.Fatalf("Python command = %q, want ty", python.Command)
+	}
+	if python.Found {
+		t.Error("ty row should be missing when neither server is on PATH")
+	}
+	if python.InstallCmd == "" {
+		t.Error("missing ty row should carry an install command")
+	}
+}
+
 func TestLspStatusPrefersCliceWhenNothingInstalled(t *testing.T) {
 	var cpp LspServerStatus
 	for _, status := range lspStatusRowsWith(nil, fakeLookPath()) {
