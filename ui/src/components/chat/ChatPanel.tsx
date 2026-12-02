@@ -18,6 +18,7 @@ import type { ChatMessage } from "../../stores/app";
 import { ChatMessageView } from "./ChatMessageView";
 import { ScopeChip } from "./ScopeChip";
 import { anchorFromScopeJson, describeAutoScope } from "../../lib/ask-scope";
+import { messagesFromReplay } from "../../lib/chat-replay";
 
 const SUGGESTIONS = [
   "这段代码做了什么？",
@@ -158,6 +159,7 @@ export function ChatPanel() {
   const setPendingScope = useApp((s) => s.setPendingScope);
   const currentDoc = useApp((s) => s.currentDoc);
   const selection = useApp((s) => s.selection);
+  const rootPath = useApp((s) => s.rootPath);
   const [input, setInput] = useState("");
   const composing = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -195,6 +197,14 @@ export function ChatPanel() {
     const id = requestAnimationFrame(() => scrollToBottom());
     return () => cancelAnimationFrame(id);
   }, [messages, streaming]);
+
+  // A project switch swaps the whole conversation: history previews and follow-up targets
+  // from the previous project must not leak into (or resume into) the new one.
+  useEffect(() => {
+    setViewing(null);
+    setHistoryOpen(false);
+    setFollowUp(null);
+  }, [rootPath]);
 
   useEffect(() => {
     if (messages.length === 0) setFollowUp(null);
@@ -243,10 +253,7 @@ export function ChatPanel() {
       setHistory((previous) => previous.filter((item) => item.id !== session.id));
       setPendingDelete(null);
       if (viewing?.session.id === session.id) setViewing(null);
-      const state = useApp.getState();
-      if (state.currentSessionId === session.id) {
-        useApp.setState({ messages: [], currentSessionId: null, streaming: false });
-      }
+      useApp.getState().forgetSession(session.id);
     } catch (err) {
       useApp.getState().reportNotice(`删除会话失败：${(err as Error).message}`);
       setPendingDelete(null);
@@ -273,30 +280,10 @@ export function ChatPanel() {
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
-  const liveFromReplay = (replay: SessionReplay): ChatMessage[] => {
-    const live: ChatMessage[] = [];
-    for (const m of replay.messages) {
-      if ((m.role !== "user" && m.role !== "assistant") || !m.content.trim()) continue;
-      const scope = m.role === "user" ? anchorFromScopeJson(m.scopeJson) : null;
-      live.push({
-        role: m.role,
-        content: m.content,
-        anchor: scope
-          ? {
-              path: scope.path,
-              startLine: scope.startLine,
-              endLine: scope.endLine ?? scope.startLine,
-            }
-          : undefined,
-      });
-    }
-    return live;
-  };
-
   /** Follow up on a historical answer by resuming that session into the live conversation. */
   const followUpFromReplay = (index: number, content: string) => {
     if (!viewing) return;
-    const live = liveFromReplay(viewing.replay);
+    const live = messagesFromReplay(viewing.replay);
     resumeSession(viewing.session.id, live);
     setFollowUp({ index: live.length - 1, content });
     setViewing(null);
@@ -428,7 +415,7 @@ export function ChatPanel() {
                 className="ghost"
                 title="恢复该会话的 pi 上下文并继续提问"
                 onClick={() => {
-                  resumeSession(viewing.session.id, liveFromReplay(viewing.replay));
+                  resumeSession(viewing.session.id, messagesFromReplay(viewing.replay));
                   setFollowUp(null);
                   setViewing(null);
                   setHistoryOpen(false);

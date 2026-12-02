@@ -8,6 +8,8 @@ import { isCancellationReason } from "../lib/errors";
 import { cachedTabLayout, saveTabLayout, type TabLayout } from "../lib/tab-layout";
 import { cachedProjects, saveProjects, type ProjectTab } from "../lib/projects";
 import { findEnclosingSymbol } from "../lib/ask-scope";
+import { messagesFromReplay } from "../lib/chat-replay";
+import { cachedSessionFor, saveSessionFor } from "../lib/project-sessions";
 import { DEFAULT_TERMINAL_CONFIG } from "../lib/terminal";
 import {
   cachedShortcuts,
@@ -235,6 +237,8 @@ interface AppState {
   newConversation: () => void;
   /** Restore a session from history replay: later questions reuse that pi session context */
   resumeSession: (sessionId: string, messages: ChatMessage[]) => void;
+  /** Drop a deleted session from the live panel and every cached project conversation */
+  forgetSession: (sessionId: string) => void;
   handleStreamEvent: (e: ChatStreamEvent) => void;
   handleIndexProgress: (p: IndexProgressEvent) => void;
   handleDiagnosticsEvent: (path: string) => void;
@@ -268,6 +272,39 @@ let readingSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 const NOTICE_LIMIT = 60;
 let nextNoticeId = 0;
+
+/**
+ * Per-project conversation snapshot. Switching projects clears the live ask panel, so the
+ * conversation is stashed here and restored when the user comes back to that project.
+ */
+interface ProjectChatSnapshot {
+  messages: ChatMessage[];
+  currentSessionId: string | null;
+}
+
+const chatByProject = new Map<string, ProjectChatSnapshot>();
+
+function rememberChat(
+  rootPath: string | null,
+  messages: ChatMessage[],
+  currentSessionId: string | null,
+): void {
+  if (!rootPath) return;
+  chatByProject.set(rootPath, { messages, currentSessionId });
+}
+
+function cachedChat(rootPath: string): ProjectChatSnapshot {
+  return chatByProject.get(rootPath) ?? { messages: [], currentSessionId: null };
+}
+
+/** Project owning a session id, so late stream events land in the right cached conversation. */
+function projectOfSession(sessionId: string): string | undefined {
+  for (const [rootPath, snapshot] of chatByProject) {
+    if (snapshot.currentSessionId === sessionId) return rootPath;
+  }
+  return undefined;
+}
+
 
 function readingSnapshot(state: AppState): {
   openFiles: string[];
@@ -348,6 +385,79 @@ function rangeLabel(anchor: NoteAnchor | undefined): string {
   return anchor ? `${baseName(anchor.path)}:L${anchor.startLine + 1}-L${anchor.endLine + 1}` : "项目级";
 }
 
+interface StreamOutcome {
+  messages: ChatMessage[];
+  /** True once the turn settled (no further events will arrive) */
+  settled: boolean;
+  /** Current assistant content, persisted when the turn settled */
+  content: string;
+}
+
+/**
+ * Apply one stream event to a conversation's message list without touching the store, so the
+ * same logic can update either the active panel or another project's cached conversation.
+ */
+function applyStreamEvent(messages: ChatMessage[], e: ChatStreamEvent): StreamOutcome | null {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "assistant") return null;
+  const clone = [...messages];
+  const updated: ChatMessage = { ...last };
+  const now = Date.now();
+  const previousKind = updated.lastEventKind;
+  let settled = false;
+  switch (e.kind) {
+    case "text_delta":
+      // Text arrives block by block (with thinking/tool calls in between); a new block must
+      // start on its own line, otherwise a leading `#`/list/table is glued to the previous
+      // paragraph and never renders as a block-level element.
+      updated.content += blockSeparator(previousKind, updated.content, e.delta) + e.delta;
+      updated.lastEventAt = now;
+      break;
+    case "thinking_delta":
+      updated.thinking = (updated.thinking ?? "") + e.delta;
+      updated.lastEventAt = now;
+      break;
+    case "tool_start":
+      updated.toolRuns = [
+        ...(updated.toolRuns ?? []),
+        { name: e.toolName, state: "running", startedAt: now },
+      ];
+      updated.lastEventAt = now;
+      break;
+    case "tool_end": {
+      const runs = [...(updated.toolRuns ?? [])];
+      for (let i = runs.length - 1; i >= 0; i--) {
+        if (runs[i].state === "running" && runs[i].name === e.toolName) {
+          runs[i] = { ...runs[i], state: e.ok ? "ok" : "error", endedAt: now };
+          break;
+        }
+      }
+      updated.toolRuns = runs;
+      updated.lastEventAt = now;
+      break;
+    }
+    case "settled":
+      if (e.aborted && !updated.content.trim()) updated.content = "（已中止）";
+      updated.aborted = e.aborted;
+      updated.finishedAt = now;
+      updated.durationMs = now - (updated.startedAt ?? now);
+      settled = true;
+      break;
+    case "error":
+      updated.content += `\n\n> ⚠️ ${e.message}`;
+      updated.error = true;
+      updated.lastEventAt = now;
+      break;
+  }
+  if (settled) {
+    clone[clone.length - 1] = updated;
+    return { messages: clone, settled: true, content: updated.content };
+  }
+  updated.lastEventKind = e.kind;
+  clone[clone.length - 1] = updated;
+  return { messages: clone, settled: false, content: updated.content };
+}
+
 export const useApp = create<AppState>((set, get) => ({
   rootPath: null,
   rootName: null,
@@ -426,6 +536,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ workspaceSwitching: true });
     try {
       await get().flushReading();
+      rememberChat(get().rootPath, get().messages, get().currentSessionId);
       if (get().streaming && get().currentSessionId) {
         try {
           await window.guanzhao.chat.abort(get().currentSessionId!);
@@ -440,6 +551,7 @@ export const useApp = create<AppState>((set, get) => ({
       openOrderByPath.clear();
       docChangeSeq.clear();
 
+      const chat = cachedChat(rootPath);
       const previous = get().projects;
       const projects = previous.some((project) => project.rootPath === rootPath)
         ? previous.map((project) => (project.rootPath === rootPath ? { rootPath, name } : project))
@@ -459,8 +571,8 @@ export const useApp = create<AppState>((set, get) => ({
         scrollTops: {},
         currentDoc: null,
         currentSymbols: [],
-        messages: [],
-        currentSessionId: null,
+        messages: chat.messages,
+        currentSessionId: chat.currentSessionId,
         streaming: false,
         notes: [],
         noteDraft: null,
@@ -479,6 +591,27 @@ export const useApp = create<AppState>((set, get) => ({
         searchError: null,
       });
       searchEpoch += 1;
+
+      // After a restart the in-memory cache is empty: replay the project's last session so the
+      // ask panel opens on the same thread instead of a blank conversation.
+      if (!chatByProject.has(rootPath)) {
+        const storedSession = cachedSessionFor(rootPath);
+        if (storedSession) {
+          try {
+            const restored = messagesFromReplay(await window.guanzhao.chat.replay(storedSession));
+            if (epoch !== workspaceEpoch) return false;
+            if (restored.length > 0) {
+              set({ messages: restored, currentSessionId: storedSession });
+              rememberChat(rootPath, restored, storedSession);
+            } else {
+              saveSessionFor(rootPath, null);
+            }
+          } catch {
+            /* Deleted or unreadable session: forget it and start fresh. */
+            saveSessionFor(rootPath, null);
+          }
+        }
+      }
 
       let saved: ReadingProjectState = { openFiles: [], activeFile: "", scrollTop: {} };
       try {
@@ -539,6 +672,8 @@ export const useApp = create<AppState>((set, get) => ({
     }
     const remaining = get().projects.filter((project) => project.rootPath !== rootPath);
     saveProjects(remaining, get().rootPath);
+    chatByProject.delete(rootPath);
+    saveSessionFor(rootPath, null);
     set({ projects: remaining });
     try {
       await window.guanzhao.terminal.dispose(rootPath);
@@ -832,29 +967,43 @@ export const useApp = create<AppState>((set, get) => ({
 
     const anchor = anchorFromScope(scope, currentSymbols, currentDoc);
     const sessionId = get().currentSessionId ?? undefined;
+    const askRoot = get().rootPath;
+    const epoch = workspaceEpoch;
     const now = Date.now();
-    set({
-      messages: [
-        ...messages,
-        { role: "user", content: question, question, anchor },
-        {
-          role: "assistant",
-          content: "",
-          question,
-          anchor,
-          startedAt: now,
-          lastEventAt: now,
-          toolRuns: [],
-        },
-      ],
-      streaming: true,
-    });
+    const nextMessages: ChatMessage[] = [
+      ...messages,
+      { role: "user", content: question, question, anchor },
+      {
+        role: "assistant",
+        content: "",
+        question,
+        anchor,
+        startedAt: now,
+        lastEventAt: now,
+        toolRuns: [],
+      },
+    ];
+    set({ messages: nextMessages, streaming: true });
+    rememberChat(askRoot, nextMessages, get().currentSessionId);
     try {
       const result = await window.guanzhao.chat.ask({ sessionId, scope, question });
-      set({ currentSessionId: result.sessionId });
+      if (epoch === workspaceEpoch && get().rootPath === askRoot) {
+        set({ currentSessionId: result.sessionId });
+        saveSessionFor(askRoot, result.sessionId);
+        rememberChat(askRoot, get().messages, result.sessionId);
+        return;
+      }
+      // The user switched away before the main process replied: attribute the session to the
+      // project that asked, not to the project that happens to be active now.
+      if (askRoot) {
+        saveSessionFor(askRoot, result.sessionId);
+        const snapshot = chatByProject.get(askRoot);
+        if (snapshot) chatByProject.set(askRoot, { ...snapshot, currentSessionId: result.sessionId });
+      }
     } catch (err) {
       // The main process may already push an error event to the renderer, so this can
       // duplicate; only fill in a fallback notice for an empty assistant message
+      if (epoch !== workspaceEpoch || get().rootPath !== askRoot) return;
       set((s) => {
         const next = [...s.messages];
         const last = next[next.length - 1];
@@ -867,6 +1016,7 @@ export const useApp = create<AppState>((set, get) => ({
         }
         return { messages: next, streaming: false };
       });
+      rememberChat(askRoot, get().messages, get().currentSessionId);
     }
   },
 
@@ -936,72 +1086,58 @@ export const useApp = create<AppState>((set, get) => ({
   newConversation: () => {
     if (get().streaming) return;
     set({ messages: [], currentSessionId: null });
+    rememberChat(get().rootPath, [], null);
+    saveSessionFor(get().rootPath, null);
   },
 
   resumeSession: (sessionId, messages) => {
     if (get().streaming) return;
     set({ currentSessionId: sessionId, messages });
+    rememberChat(get().rootPath, messages, sessionId);
+    saveSessionFor(get().rootPath, sessionId);
+  },
+
+  forgetSession: (sessionId) => {
+    for (const [rootPath, snapshot] of chatByProject) {
+      if (snapshot.currentSessionId === sessionId) {
+        chatByProject.set(rootPath, { messages: [], currentSessionId: null });
+        saveSessionFor(rootPath, null);
+      }
+    }
+    if (get().currentSessionId === sessionId) {
+      set({ messages: [], currentSessionId: null, streaming: false });
+      saveSessionFor(get().rootPath, null);
+    }
   },
 
   handleStreamEvent: (e) => {
-    const { messages } = get();
-    const last = messages[messages.length - 1];
-    if (!last || last.role !== "assistant") return;
-    const clone = [...messages];
-    const updated: ChatMessage = { ...last };
-    const now = Date.now();
-    const previousKind = updated.lastEventKind;
-    switch (e.kind) {
-      case "text_delta":
-        // Text arrives block by block (with thinking/tool calls in between); a new block must
-        // start on its own line, otherwise a leading `#`/list/table is glued to the previous
-        // paragraph and never renders as a block-level element.
-        updated.content += blockSeparator(previousKind, updated.content, e.delta) + e.delta;
-        updated.lastEventAt = now;
-        break;
-      case "thinking_delta":
-        updated.thinking = (updated.thinking ?? "") + e.delta;
-        updated.lastEventAt = now;
-        break;
-      case "tool_start":
-        updated.toolRuns = [
-          ...(updated.toolRuns ?? []),
-          { name: e.toolName, state: "running", startedAt: now },
-        ];
-        updated.lastEventAt = now;
-        break;
-      case "tool_end": {
-        const runs = [...(updated.toolRuns ?? [])];
-        for (let i = runs.length - 1; i >= 0; i--) {
-          if (runs[i].state === "running" && runs[i].name === e.toolName) {
-            runs[i] = { ...runs[i], state: e.ok ? "ok" : "error", endedAt: now };
-            break;
-          }
-        }
-        updated.toolRuns = runs;
-        updated.lastEventAt = now;
-        break;
+    const state = get();
+    const owner = projectOfSession(e.sessionId);
+    // Events can trail the abort triggered by a project switch. Keep them in the project that
+    // owns the session instead of overwriting the newly active project's conversation. The
+    // `owner === undefined` case covers the first event of an ask whose session id has not
+    // reached the renderer yet.
+    const active =
+      e.sessionId === state.currentSessionId || (owner === undefined && state.streaming);
+    if (active) {
+      const outcome = applyStreamEvent(state.messages, e);
+      if (!outcome) return;
+      set({ messages: outcome.messages, streaming: !outcome.settled });
+      rememberChat(state.rootPath, outcome.messages, state.currentSessionId);
+      if (outcome.settled && outcome.content.trim()) {
+        void window.guanzhao.chat.saveAssistant(e.sessionId, outcome.content);
       }
-      case "settled": {
-        if (e.aborted && !updated.content.trim()) updated.content = "（已中止）";
-        updated.aborted = e.aborted;
-        updated.finishedAt = now;
-        updated.durationMs = now - (updated.startedAt ?? now);
-        set({ messages: [...clone.slice(0, -1), updated], streaming: false });
-        if (updated.content.trim()) {
-          void window.guanzhao.chat.saveAssistant(e.sessionId, updated.content);
-        }
-        return;
-      }
-      case "error":
-        updated.content += `\n\n> ⚠️ ${e.message}`;
-        updated.error = true;
-        updated.lastEventAt = now;
-        break;
+      return;
     }
-    updated.lastEventKind = e.kind;
-    clone[clone.length - 1] = updated;
-    set({ messages: clone });
+    if (!owner) return;
+    const snapshot = chatByProject.get(owner);
+    if (!snapshot) return;
+    const outcome = applyStreamEvent(snapshot.messages, e);
+    if (!outcome) return;
+    chatByProject.set(owner, { ...snapshot, messages: outcome.messages });
+    if (outcome.settled && outcome.content.trim()) {
+      void window.guanzhao.chat.saveAssistant(e.sessionId, outcome.content);
+    }
   },
 
   handleIndexProgress: (p) => {
