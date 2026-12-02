@@ -11,7 +11,7 @@ const out = join(root, "public", "wasm");
 
 const grammars = [
   "typescript", "tsx", "javascript", "python", "rust", "go", "java",
-  "c", "cpp", "kotlin", "ruby", "php", "swift", "markdown", "json",
+  "c", "cpp", "kotlin", "ruby", "php", "swift", "bash", "markdown", "json",
   "css", "html", "yaml",
 ];
 

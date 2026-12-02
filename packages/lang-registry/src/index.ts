@@ -153,6 +153,14 @@ export const LANGUAGES: LanguageEntry[] = [
     symbolScopes: true,
   },
   {
+    id: "shell",
+    displayName: "Shell",
+    extensions: [".sh", ".bash", ".zsh"],
+    treesitterGrammar: "bash",
+    monacoId: "shell",
+    symbolScopes: true,
+  },
+  {
     id: "markdown",
     displayName: "Markdown",
     extensions: [".md", ".markdown"],
