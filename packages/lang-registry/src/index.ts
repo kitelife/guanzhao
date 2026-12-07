@@ -128,7 +128,6 @@ export const LANGUAGES: LanguageEntry[] = [
     extensions: [".rb", ".rake"],
     treesitterGrammar: "ruby",
     monacoId: "ruby",
-    lsp: { command: "ruby-lsp", args: [], overrideKey: "lsp.ruby.command" },
     symbolScopes: true,
   },
   {
@@ -148,6 +147,17 @@ export const LANGUAGES: LanguageEntry[] = [
     monacoId: "swift",
     lsp: { command: "sourcekit-lsp", args: [], overrideKey: "lsp.swift.command" },
     symbolScopes: true,
+  },
+  {
+    id: "protobuf",
+    displayName: "Protobuf",
+    extensions: [".proto"],
+    // No protobuf grammar in tree-sitter-wasms; outline falls back to no structure.
+    treesitterGrammar: "",
+    // Monaco registers this language under the id "proto" (aliases: protobuf).
+    monacoId: "proto",
+    lsp: { command: "buf", args: ["lsp", "serve"], overrideKey: "lsp.protobuf.command" },
+    symbolScopes: false,
   },
   {
     id: "shell",

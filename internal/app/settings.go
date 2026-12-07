@@ -34,6 +34,7 @@ var installCommands = map[string]string{
 	"rust-analyzer":              "rustup component add rust-analyzer",
 	"kotlin-language-server":     "npm i -g kotlin-language-server",
 	"intelephense":               "npm i -g intelephense",
+	"buf":                        "go install github.com/bufbuild/buf/cmd/buf@latest",
 	"clice":                      "# 从 https://github.com/clice-io/clice/releases 下载 clice 二进制并加入 PATH",
 }
 

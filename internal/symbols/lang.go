@@ -46,9 +46,11 @@ var Languages = []LanguageEntry{
 	{"c", "C", []string{".c", ".h"}, "c", "c", []LspConfig{{"clice", []string{"serve"}}, {"clangd", nil}}, true},
 	{"cpp", "C++", []string{".cc", ".cpp", ".cxx", ".hpp", ".hh"}, "cpp", "cpp", []LspConfig{{"clice", []string{"serve"}}, {"clangd", nil}}, true},
 	{"kotlin", "Kotlin", []string{".kt", ".kts"}, "kotlin", "kotlin", []LspConfig{{"kotlin-language-server", nil}}, true},
-	{"ruby", "Ruby", []string{".rb", ".rake"}, "ruby", "ruby", []LspConfig{{"ruby-lsp", nil}}, true},
+	{"ruby", "Ruby", []string{".rb", ".rake"}, "ruby", "ruby", nil, true},
 	{"php", "PHP", []string{".php"}, "php", "php", []LspConfig{{"intelephense", []string{"--stdio"}}}, true},
 	{"swift", "Swift", []string{".swift"}, "swift", "swift", []LspConfig{{"sourcekit-lsp", nil}}, true},
+	// No tree-sitter protobuf wasm is bundled; only the language server is wired up.
+	{"protobuf", "Protobuf", []string{".proto"}, "", "protobuf", []LspConfig{{"buf", []string{"lsp", "serve"}}}, false},
 	{"markdown", "Markdown", []string{".md", ".markdown"}, "markdown", "markdown", nil, false},
 	{"json", "JSON", []string{".json"}, "json", "json", nil, false},
 	{"css", "CSS", []string{".css"}, "css", "css", nil, false},
