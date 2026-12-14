@@ -3636,6 +3636,7 @@ button.ghost:hover {
   background: var(--bg-panel);
 }
 .composer-box {
+  position: relative;
   padding: 7px 8px 6px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -3647,6 +3648,50 @@ button.ghost:hover {
 .composer-box:focus-within {
   border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* "@" file mention picker: floats above the composer, anchored to its input box. */
+.mention-menu {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  left: 8px;
+  z-index: 40;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 32%);
+}
+.mention-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.mention-item.active {
+  background: var(--bg-active);
+}
+.mention-kind {
+  flex: none;
+  width: 10px;
+  color: var(--fg-dim);
+  text-align: center;
+}
+.mention-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .composer-auto-scope {
   display: flex;

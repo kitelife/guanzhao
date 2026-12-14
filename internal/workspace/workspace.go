@@ -19,6 +19,9 @@ import (
 // MaxReadSize is the largest file read by the app or the read-only tools.
 const MaxReadSize = 2 * 1024 * 1024
 
+// MaxListPaths caps the @-mention path listing so a huge checkout cannot stall the UI.
+const MaxListPaths = 20000
+
 // Workspace is the service for project lifecycle, the file tree, and ignore rules.
 type Workspace struct {
 	mu     sync.RWMutex
@@ -265,6 +268,61 @@ func (w *Workspace) ListSourceFiles(cap int) ([]SourceFile, error) {
 		}
 	}
 	walk("")
+	return out, nil
+}
+
+// ListPaths walks the project (ignore rules apply) and returns every file and directory
+// path relative to the root, sorted alphabetically. Directories carry a trailing slash so
+// the renderer can keep completing inside them (used by the composer's @-mention menu).
+func (w *Workspace) ListPaths(limit int) ([]string, error) {
+	root := w.Root()
+	if root == "" {
+		return nil, errors.New("工作区未打开")
+	}
+	if limit <= 0 || limit > MaxListPaths {
+		limit = MaxListPaths
+	}
+	matcher, _ := w.match()
+	out := make([]string, 0, 1024)
+	var walk func(rel string)
+	walk = func(rel string) {
+		if len(out) >= limit {
+			return
+		}
+		dir := root
+		if rel != "" {
+			dir = filepath.Join(root, filepath.FromSlash(rel))
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if len(out) >= limit {
+				return
+			}
+			name := e.Name()
+			childRel := name
+			if rel != "" {
+				childRel = rel + "/" + name
+			}
+			isDir := e.IsDir()
+			if name == ".git" || matcher.IgnoresPath(childRel, isDir) {
+				continue
+			}
+			if isDir {
+				out = append(out, childRel+"/")
+				walk(childRel)
+				continue
+			}
+			if !e.Type().IsRegular() {
+				continue
+			}
+			out = append(out, childRel)
+		}
+	}
+	walk("")
+	sort.Strings(out)
 	return out, nil
 }
 

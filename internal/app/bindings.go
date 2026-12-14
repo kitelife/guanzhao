@@ -16,6 +16,9 @@ func (a workspaceAPI) GetTree(relPath string) ([]FileNode, error) {
 func (a workspaceAPI) ReadFile(relPath string) (TextDocument, error) {
 	return a.app.workspace.ReadFile(relPath)
 }
+func (a workspaceAPI) ListPaths(limit int) ([]string, error) {
+	return a.app.workspace.ListPaths(limit)
+}
 func (a workspaceAPI) SearchText(
 	ctx context.Context,
 	dir string,

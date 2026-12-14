@@ -28,6 +28,7 @@ const api: GuanzhaoAPI = {
     open: (dir?: string) => Workspace.open(dir ?? ""),
     getTree: (relPath: string) => Workspace.getTree(relPath) as unknown as Promise<FileNode[]>,
     readFile: (relPath: string) => Workspace.readFile(relPath),
+    listPaths: (limit: number) => Workspace.listPaths(limit),
     searchText: (dir, query, caseSensitive, maxResults) =>
       Workspace.searchText(dir, query, caseSensitive, maxResults),
     onChanged: (cb) =>

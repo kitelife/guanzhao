@@ -453,6 +453,7 @@ export interface WorkspaceChanges {
 
 export const Workspace = {
   getTree: bind<[string], FileNode[]>("Workspace.GetTree", (relPath: string) => [relPath]),
+  listPaths: bind<[number], string[]>("Workspace.ListPaths", (limit: number) => [limit]),
   open: bind<[string], OpenResult>("Workspace.Open", (dir: string) => [dir]),
   readFile: bind<[string], TextDocument>("Workspace.ReadFile", (relPath: string) => [relPath]),
   searchText: bind<[string, string, boolean, number], TextSearchResult>("Workspace.SearchText", (dir: string, query: string, caseSensitive: boolean, maxResults: number) => [dir, query, caseSensitive, maxResults]),

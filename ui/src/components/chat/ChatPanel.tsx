@@ -19,6 +19,8 @@ import { ChatMessageView } from "./ChatMessageView";
 import { ScopeChip } from "./ScopeChip";
 import { anchorFromScopeJson, describeAutoScope } from "../../lib/ask-scope";
 import { messagesFromReplay } from "../../lib/chat-replay";
+import { activeMention, applyMention, filterMentionPaths } from "../../lib/mentions";
+import type { MentionToken } from "../../lib/mentions";
 
 const SUGGESTIONS = [
   "这段代码做了什么？",
@@ -167,6 +169,11 @@ export function ChatPanel() {
   const [viewing, setViewing] = useState<{ session: SessionMeta; replay: SessionReplay } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState<{ index: number; content: string } | null>(null);
+  const [mention, setMention] = useState<MentionToken | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionPaths, setMentionPaths] = useState<string[] | null>(null);
+  const mentionCache = useRef<{ root: string; paths: string[] } | null>(null);
+  const mentionMenuRef = useRef<HTMLDivElement>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
@@ -204,7 +211,86 @@ export function ChatPanel() {
     setViewing(null);
     setHistoryOpen(false);
     setFollowUp(null);
+    setMention(null);
+    setMentionPaths(null);
+    mentionCache.current = null;
   }, [rootPath]);
+
+  // File edits/creates must show up in @ suggestions without reopening the project.
+  useEffect(() => {
+    return window.guanzhao.workspace.onChanged(() => {
+      mentionCache.current = null;
+    });
+  }, []);
+
+  const mentionActive = mention !== null;
+
+  // Load (and cache) the project paths the first time a mention opens.
+  useEffect(() => {
+    if (!mentionActive) return;
+    const root = rootPath ?? "";
+    if (mentionCache.current?.root === root) {
+      setMentionPaths(mentionCache.current.paths);
+      return;
+    }
+    let cancelled = false;
+    window.guanzhao.workspace
+      .listPaths(20000)
+      .then((paths) => {
+        if (cancelled) return;
+        mentionCache.current = { root, paths };
+        setMentionPaths(paths);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        mentionCache.current = { root, paths: [] };
+        setMentionPaths([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mentionActive, rootPath]);
+
+  const mentionOptions = useMemo(
+    () => (mention && mentionPaths ? filterMentionPaths(mentionPaths, mention.query) : []),
+    [mention, mentionPaths],
+  );
+
+  // A new query starts the highlight over at the first suggestion.
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mention?.query]);
+
+  useEffect(() => {
+    if (!mentionIndex) return;
+    const active = mentionMenuRef.current?.querySelector<HTMLElement>(
+      `[data-mention-index="${mentionIndex}"]`,
+    );
+    active?.scrollIntoView({ block: "nearest" });
+  }, [mentionIndex, mentionOptions]);
+
+  /** Re-derives the mention token from the current text/caret (null closes the menu). */
+  const syncMention = (value: string, caret: number | null) => {
+    setMention(caret == null ? null : activeMention(value, caret));
+  };
+
+  const acceptMention = (path: string) => {
+    const el = inputRef.current;
+    if (!mention || !el) return;
+    const caret = el.selectionStart ?? el.value.length;
+    const next = applyMention(el.value, mention, caret, path);
+    setInput(next.value);
+    setMention(null);
+    setMentionIndex(0);
+    requestAnimationFrame(() => {
+      const node = inputRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(next.caret, next.caret);
+      // Directories keep the picker open so "src/" can be narrowed further.
+      if (path.endsWith("/")) setMention(activeMention(node.value, next.caret));
+    });
+  };
 
   useEffect(() => {
     if (messages.length === 0) setFollowUp(null);
@@ -269,6 +355,7 @@ export function ChatPanel() {
         : typed;
     setInput("");
     setFollowUp(null);
+    setMention(null);
     pinnedRef.current = true;
     setShowJump(false);
     void ask(question);
@@ -529,7 +616,12 @@ export function ChatPanel() {
             rows={2}
             placeholder={inputPlaceholder}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              syncMention(e.target.value, e.target.selectionStart);
+            }}
+            onSelect={(e) => syncMention(e.currentTarget.value, e.currentTarget.selectionStart)}
+            onBlur={() => setMention(null)}
             onCompositionStart={() => {
               composing.current = true;
             }}
@@ -537,14 +629,59 @@ export function ChatPanel() {
               composing.current = false;
             }}
             onKeyDown={(e) => {
-              if (e.key !== "Enter" || e.shiftKey) return;
               // Enter that confirms an IME candidate (e.g. Chinese input) must not send;
               // wait for composition to end and press again.
               if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (mention && e.key === "Escape") {
+                e.preventDefault();
+                setMention(null);
+                return;
+              }
+              if (mention && mentionOptions.length > 0) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  const delta = e.key === "ArrowDown" ? 1 : -1;
+                  setMentionIndex(
+                    (i) => (i + delta + mentionOptions.length) % mentionOptions.length,
+                  );
+                  return;
+                }
+                if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                  e.preventDefault();
+                  acceptMention(mentionOptions[Math.min(mentionIndex, mentionOptions.length - 1)]);
+                  return;
+                }
+              }
+              if (e.key !== "Enter" || e.shiftKey) return;
               e.preventDefault();
               submit();
             }}
           />
+          {mention && mentionOptions.length > 0 && (
+            <div className="mention-menu" ref={mentionMenuRef} role="listbox" aria-label="项目文件">
+              {mentionOptions.map((path, i) => (
+                <button
+                  key={path}
+                  type="button"
+                  role="option"
+                  aria-selected={i === mentionIndex}
+                  tabIndex={-1}
+                  data-mention-index={i}
+                  className={i === mentionIndex ? "mention-item active" : "mention-item"}
+                  onMouseEnter={() => setMentionIndex(i)}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    acceptMention(path);
+                  }}
+                >
+                  <span className="mention-kind" aria-hidden="true">
+                    {path.endsWith("/") ? "▸" : "·"}
+                  </span>
+                  <span className="mention-path">{path}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="composer-bar">
             <select
               className="scope-select composer-scope"
@@ -558,7 +695,9 @@ export function ChatPanel() {
               <option value="project">整个项目</option>
             </select>
             <span className="composer-hint">
-              {streaming ? "回答生成中，可随时停止" : "Enter 发送 · Shift+Enter 换行"}
+              {streaming
+                ? "回答生成中，可随时停止"
+                : "Enter 发送 · Shift+Enter 换行 · @ 引用项目文件"}
             </span>
             <div className="composer-actions">
               {streaming ? (

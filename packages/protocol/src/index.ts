@@ -560,6 +560,8 @@ export interface WorkspaceApi {
   open(dir?: string): Promise<{ rootPath: string; name: string }>;
   getTree(relPath: string, depth?: number): Promise<FileNode[]>;
   readFile(relPath: string): Promise<TextDocument>;
+  /** Non-ignored files and directories relative to the root, directories suffixed with "/". */
+  listPaths(limit: number): Promise<string[]>;
   /** Literal keyword search under dir (project root when dir is empty). */
   searchText(
     dir: string,
