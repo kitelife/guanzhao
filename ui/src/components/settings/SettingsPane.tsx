@@ -33,6 +33,7 @@ interface ProviderDraft {
   endpoint: string;
   model: string;
   contextWindow: number;
+  maxTokens: number;
 }
 
 type SectionID =
@@ -215,6 +216,7 @@ export function SettingsPane({
     endpoint: "",
     model: "",
     contextWindow: 128000,
+    maxTokens: 0,
   });
   const [providerKeyInput, setProviderKeyInput] = useState("");
   // The dialog is opened programmatically (no Dialog.Trigger), so Radix cannot restore
@@ -255,6 +257,7 @@ export function SettingsPane({
       endpoint: v.endpoint,
       model: v.model,
       contextWindow: v.contextWindow,
+      maxTokens: v.maxTokens ?? 0,
     });
   };
 
@@ -292,6 +295,7 @@ export function SettingsPane({
         endpoint: providerDraft.endpoint,
         model: providerDraft.model,
         contextWindow: Number(providerDraft.contextWindow) || 128000,
+        maxTokens: Number(providerDraft.maxTokens) || 0,
         ...(apiKey !== undefined ? { apiKey } : providerKeyInput.trim() ? { apiKey: providerKeyInput.trim() } : {}),
       });
       applyProvider(view);
@@ -805,6 +809,29 @@ export function SettingsPane({
                         setProviderDraft({
                           ...providerDraft,
                           contextWindow: Number(e.target.value),
+                        })
+                      }
+                    />
+                    <span className="settings-unit">tokens</span>
+                  </Field>
+
+                  <Field
+                    id="settings-provider-max-tokens"
+                    label="最大输出 Token"
+                    help="回答被截断时可调大；0 表示默认（Anthropic 8192，OpenAI 由端点决定）"
+                  >
+                    <input
+                      id="settings-provider-max-tokens"
+                      className="settings-input narrow"
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={1000}
+                      value={providerDraft.maxTokens}
+                      onChange={(e) =>
+                        setProviderDraft({
+                          ...providerDraft,
+                          maxTokens: Number(e.target.value),
                         })
                       }
                     />

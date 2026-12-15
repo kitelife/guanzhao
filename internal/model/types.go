@@ -332,7 +332,9 @@ type ProviderConfig struct {
 	Endpoint      string `json:"endpoint"`
 	Model         string `json:"model"`
 	ContextWindow int    `json:"contextWindow"`
-	APIKeySet     bool   `json:"apiKeySet"`
+	// MaxTokens is the output token limit; 0 uses the provider-specific default.
+	MaxTokens int  `json:"maxTokens"`
+	APIKeySet bool `json:"apiKeySet"`
 }
 
 // ProviderConfigPatch updates only the provided fields; an empty APIKey string means clear.
@@ -341,6 +343,7 @@ type ProviderConfigPatch struct {
 	Endpoint      *string `json:"endpoint,omitempty"`
 	Model         *string `json:"model,omitempty"`
 	ContextWindow *int    `json:"contextWindow,omitempty"`
+	MaxTokens     *int    `json:"maxTokens,omitempty"`
 	APIKey        *string `json:"apiKey,omitempty"`
 	ClearAPIKey   bool    `json:"clearApiKey,omitempty"`
 }
@@ -469,6 +472,8 @@ type ProviderPrefs struct {
 	Endpoint      string `json:"endpoint"`
 	Model         string `json:"model"`
 	ContextWindow int    `json:"contextWindow"`
+	// MaxTokens is the output token limit; 0 uses the provider-specific default.
+	MaxTokens int `json:"maxTokens"`
 }
 
 // TerminalConfig is the terminal's user configuration. Empty values keep the

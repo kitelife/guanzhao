@@ -103,6 +103,8 @@ func defaultProvider() model.ProviderPrefs {
 	return model.ProviderPrefs{Kind: "anthropic", Endpoint: "", Model: "", ContextWindow: 128_000}
 }
 
+const maxProviderOutputTokens = 1_000_000
+
 // New loads preferences; when userData is empty, state lives in memory only.
 func New(userData string) *Preferences {
 	return newPreferencesWithSecrets(userData, keychainSecrets{})
@@ -153,6 +155,12 @@ func (p *Preferences) load() {
 	provider.Model = parsed.Provider.Model
 	if parsed.Provider.ContextWindow > 0 {
 		provider.ContextWindow = parsed.Provider.ContextWindow
+	}
+	provider.MaxTokens = parsed.Provider.MaxTokens
+	if provider.MaxTokens < 0 {
+		provider.MaxTokens = 0
+	} else if provider.MaxTokens > maxProviderOutputTokens {
+		provider.MaxTokens = maxProviderOutputTokens
 	}
 	parsed.Provider = provider
 	if parsed.Theme != ThemeDark {
@@ -564,6 +572,16 @@ func (p *Preferences) SetProvider(patch model.ProviderConfigPatch) error {
 			window = 2_000_000
 		}
 		next.ContextWindow = window
+	}
+	if patch.MaxTokens != nil {
+		tokens := *patch.MaxTokens
+		if tokens < 0 {
+			tokens = 0
+		}
+		if tokens > maxProviderOutputTokens {
+			tokens = maxProviderOutputTokens
+		}
+		next.MaxTokens = tokens
 	}
 	p.data.Provider = next
 	if patch.APIKey != nil || patch.ClearAPIKey {

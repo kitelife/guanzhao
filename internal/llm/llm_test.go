@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"dev.guanzhao.app/internal/model"
 	"net/http"
@@ -27,7 +28,7 @@ func TestStreamAnthropic(t *testing.T) {
 
 	engine := NewEngine()
 	var text strings.Builder
-	calls, usage, err := engine.Stream(context.Background(),
+	result, err := engine.Stream(context.Background(),
 		model.ProviderPrefs{Kind: "anthropic", Endpoint: server.URL, Model: "claude-test"}, "key",
 		"system", []LLMMessage{{Role: "user", Text: "hi"}}, nil,
 		StreamCallbacks{OnText: func(delta string) { text.WriteString(delta) }})
@@ -37,11 +38,14 @@ func TestStreamAnthropic(t *testing.T) {
 	if text.String() != "let me look" {
 		t.Fatalf("text = %q", text.String())
 	}
-	if len(calls) != 1 || calls[0].Name != "search_code" || calls[0].Arguments != `{"query":"index"}` {
-		t.Fatalf("calls = %+v", calls)
+	if len(result.ToolCalls) != 1 || result.ToolCalls[0].Name != "search_code" || result.ToolCalls[0].Arguments != `{"query":"index"}` {
+		t.Fatalf("calls = %+v", result.ToolCalls)
 	}
-	if usage.Input != 11 || usage.Output != 7 {
-		t.Fatalf("usage = %+v", usage)
+	if result.Usage.Input != 11 || result.Usage.Output != 7 {
+		t.Fatalf("usage = %+v", result.Usage)
+	}
+	if result.Truncated {
+		t.Fatal("unexpected truncation")
 	}
 }
 
@@ -61,7 +65,7 @@ func TestStreamOpenAI(t *testing.T) {
 
 	engine := NewEngine()
 	var text strings.Builder
-	calls, _, err := engine.Stream(context.Background(),
+	result, err := engine.Stream(context.Background(),
 		model.ProviderPrefs{Kind: "openai", Endpoint: server.URL + "/v1", Model: "fake"}, "",
 		"system", []LLMMessage{{Role: "user", Text: "hi"}}, nil,
 		StreamCallbacks{OnText: func(delta string) { text.WriteString(delta) }})
@@ -71,8 +75,71 @@ func TestStreamOpenAI(t *testing.T) {
 	if text.String() != "Hello" {
 		t.Fatalf("text = %q", text.String())
 	}
-	if len(calls) != 1 || calls[0].Name != "get_symbols" || calls[0].Arguments != `{"path":"a.ts"}` {
-		t.Fatalf("calls = %+v", calls)
+	if len(result.ToolCalls) != 1 || result.ToolCalls[0].Name != "get_symbols" || result.ToolCalls[0].Arguments != `{"path":"a.ts"}` {
+		t.Fatalf("calls = %+v", result.ToolCalls)
+	}
+	if result.Truncated {
+		t.Fatal("unexpected truncation")
+	}
+}
+
+func TestStreamAnthropicTruncatedMaxTokens(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if payload.MaxTokens != 16384 {
+			t.Errorf("max_tokens = %d, want 16384", payload.MaxTokens)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"truncated\"}}\n\n")
+		fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":16384}}\n\n")
+		fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer server.Close()
+
+	engine := NewEngine()
+	result, err := engine.Stream(context.Background(),
+		model.ProviderPrefs{Kind: "anthropic", Endpoint: server.URL, Model: "claude-test", MaxTokens: 16384}, "key",
+		"system", []LLMMessage{{Role: "user", Text: "hi"}}, nil, StreamCallbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Truncated || result.StopReason != "max_tokens" {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestStreamOpenAITruncatedLength(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if payload.MaxTokens != 4096 {
+			t.Errorf("max_tokens = %d, want 4096", payload.MaxTokens)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"cut\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	engine := NewEngine()
+	result, err := engine.Stream(context.Background(),
+		model.ProviderPrefs{Kind: "openai", Endpoint: server.URL + "/v1", Model: "fake", MaxTokens: 4096}, "",
+		"system", []LLMMessage{{Role: "user", Text: "hi"}}, nil, StreamCallbacks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Truncated || result.StopReason != "length" {
+		t.Fatalf("result = %+v", result)
 	}
 }
 

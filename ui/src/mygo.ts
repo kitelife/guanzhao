@@ -352,6 +352,8 @@ export interface ProviderConfig {
   endpoint: string;
   model: string;
   contextWindow: number;
+  /** MaxTokens is the output token limit; 0 uses the provider-specific default. */
+  maxTokens: number;
   apiKeySet: boolean;
 }
 
@@ -361,6 +363,7 @@ export interface ProviderConfigPatch {
   endpoint?: string;
   model?: string;
   contextWindow?: number;
+  maxTokens?: number;
   apiKey?: string;
   clearApiKey?: boolean;
 }

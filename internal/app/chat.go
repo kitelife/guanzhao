@@ -178,7 +178,7 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 			return
 		}
 		var text, thinking strings.Builder
-		calls, usage, err := c.engine.Stream(ctx, cfg, apiKey, system, history, codetool.Specs(), StreamCallbacks{
+		result, err := c.engine.Stream(ctx, cfg, apiKey, system, history, codetool.Specs(), StreamCallbacks{
 			OnText: func(delta string) {
 				text.WriteString(delta)
 				c.send(ChatStreamEvent{Kind: "text_delta", SessionID: sessionID, Delta: delta})
@@ -199,6 +199,8 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 			return
 		}
 
+		calls := result.ToolCalls
+		usage := result.Usage
 		assistant := LLMMessage{Role: "assistant", Text: text.String(), Thinking: thinking.String(), ToolCalls: calls}
 		history = append(history, assistant)
 		_ = c.logs.append(sessionID, sessionEntry{
@@ -206,6 +208,13 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 			Content: text.String(), Thinking: thinking.String(),
 			ToolCalls: toReplayCalls(calls), Model: cfg.Model, Usage: &usage,
 		})
+		if result.Truncated {
+			c.send(ChatStreamEvent{
+				Kind: "error", SessionID: sessionID,
+				Message: "模型输出达到最大 Token 上限，回答已被截断。请在 设置 → 模型 中调大「最大输出 Token」后重试。",
+			})
+			return
+		}
 		if len(calls) == 0 {
 			queued := run.drain()
 			if len(queued) == 0 {

@@ -138,13 +138,14 @@ func TestProviderPreference(t *testing.T) {
 	prefs := newPreferencesWithSecrets(dir, secrets)
 	if err := prefs.SetProvider(model.ProviderConfigPatch{
 		Kind: strPtr("openai"), Endpoint: strPtr("http://127.0.0.1:11434/v1"),
-		Model: strPtr("qwen2.5-coder"), ContextWindow: intPtr(32000), APIKey: strPtr("secret"),
+		Model: strPtr("qwen2.5-coder"), ContextWindow: intPtr(32000),
+		MaxTokens: intPtr(16000), APIKey: strPtr("secret"),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	reloaded := newPreferencesWithSecrets(dir, secrets)
 	cfg, key := reloaded.Provider()
-	if cfg.Kind != "openai" || cfg.Model != "qwen2.5-coder" || cfg.ContextWindow != 32000 {
+	if cfg.Kind != "openai" || cfg.Model != "qwen2.5-coder" || cfg.ContextWindow != 32000 || cfg.MaxTokens != 16000 {
 		t.Fatalf("provider = %+v", cfg)
 	}
 	if key != "secret" {

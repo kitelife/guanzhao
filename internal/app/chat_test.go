@@ -115,3 +115,59 @@ func TestChatAskWithFakeProvider(t *testing.T) {
 		t.Fatalf("requests = %d", requests)
 	}
 }
+
+func TestChatTruncatedAnswerWarns(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"部分输出\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	ws := workspace.New()
+	ws.SetRoot(root)
+	notes := notes.New(nil)
+	notes.Attach(root)
+	idx := index.New(ws)
+	prefs := prefs.New("")
+	if err := prefs.SetProvider(ProviderConfigPatch{
+		Kind: strPtr("openai"), Endpoint: strPtr(server.URL + "/v1"), Model: strPtr("fake"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{workspace: ws, notes: notes, index: idx, prefs: prefs}
+	chat := NewChat(app, newChatStore(""), newSessionLog(t.TempDir()))
+	defer chat.Close()
+
+	events := make(chan ChatStreamEvent, 64)
+	settled := make(chan struct{}, 1)
+	chat.SetEmitter(func(event ChatStreamEvent) {
+		events <- event
+		if event.Kind == "settled" {
+			select {
+			case settled <- struct{}{}:
+			default:
+			}
+		}
+	})
+	if _, err := chat.Ask(context.Background(), AskRequest{Question: "解释一下"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-settled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no settled event")
+	}
+	close(events)
+	warned := false
+	for event := range events {
+		if event.Kind == "error" && strings.Contains(event.Message, "截断") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatal("expected a truncation warning event")
+	}
+}

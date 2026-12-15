@@ -269,7 +269,8 @@ func (s *Settings) ProviderConfig() ProviderConfig {
 	prefs, _ := s.app.prefs.Provider()
 	return ProviderConfig{
 		Kind: prefs.Kind, Endpoint: prefs.Endpoint, Model: prefs.Model,
-		ContextWindow: prefs.ContextWindow, APIKeySet: s.app.prefs.HasProviderKey(),
+		ContextWindow: prefs.ContextWindow, MaxTokens: prefs.MaxTokens,
+		APIKeySet: s.app.prefs.HasProviderKey(),
 	}
 }
 

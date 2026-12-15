@@ -62,6 +62,18 @@ type StreamCallbacks struct {
 	OnThinking func(delta string)
 }
 
+// StreamResult is the outcome of a completed stream. Truncated is true when the
+// provider stopped because the output token limit was reached.
+type StreamResult struct {
+	ToolCalls  []LLMToolCall
+	Usage      LLMUsage
+	Truncated  bool
+	StopReason string
+}
+
+// defaultAnthropicMaxTokens is used when the user has not configured an output limit.
+const defaultAnthropicMaxTokens = 8192
+
 // LLMEngine is a thin HTTP client wrapper.
 type LLMEngine struct {
 	client *http.Client
@@ -71,7 +83,7 @@ type LLMEngine struct {
 func NewEngine() *LLMEngine {
 	transport := netproxy.Transport()
 	transport.TLSHandshakeTimeout = 15 * time.Second
-	return &LLMEngine{client: &http.Client{Timeout: 5 * time.Minute, Transport: transport}}
+	return &LLMEngine{client: &http.Client{Transport: transport}}
 }
 
 func (e *LLMEngine) Stream(
@@ -81,9 +93,9 @@ func (e *LLMEngine) Stream(
 	messages []LLMMessage,
 	tools []ToolSpec,
 	cb StreamCallbacks,
-) ([]LLMToolCall, LLMUsage, error) {
+) (StreamResult, error) {
 	if strings.TrimSpace(cfg.Model) == "" {
-		return nil, LLMUsage{}, errors.New("尚未配置模型：请在设置页填写模型并保存")
+		return StreamResult{}, errors.New("尚未配置模型：请在设置页填写模型并保存")
 	}
 	kind := strings.ToLower(strings.TrimSpace(cfg.Kind))
 	if kind == "" {
@@ -175,6 +187,7 @@ type anthropicEvent struct {
 		Text        string `json:"text"`
 		Thinking    string `json:"thinking"`
 		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
 	Usage *struct {
 		InputTokens  int `json:"input_tokens"`
@@ -198,10 +211,14 @@ func (e *LLMEngine) streamAnthropic(
 	messages []LLMMessage,
 	tools []ToolSpec,
 	cb StreamCallbacks,
-) ([]LLMToolCall, LLMUsage, error) {
+) (StreamResult, error) {
+	maxTokens := cfg.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = defaultAnthropicMaxTokens
+	}
 	payload := map[string]any{
 		"model":      cfg.Model,
-		"max_tokens": 8192,
+		"max_tokens": maxTokens,
 		"stream":     true,
 		"system":     system,
 		"messages":   anthropicMessages(messages),
@@ -217,11 +234,11 @@ func (e *LLMEngine) streamAnthropic(
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, LLMUsage{}, err
+		return StreamResult{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, anthropicURL(cfg.Endpoint), bytes.NewReader(body))
 	if err != nil {
-		return nil, LLMUsage{}, err
+		return StreamResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -233,17 +250,18 @@ func (e *LLMEngine) streamAnthropic(
 	resp, err := e.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, LLMUsage{}, ctx.Err()
+			return StreamResult{}, ctx.Err()
 		}
-		return nil, LLMUsage{}, fmt.Errorf("请求 Anthropic 失败：%w", err)
+		return StreamResult{}, fmt.Errorf("请求 Anthropic 失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, LLMUsage{}, providerHTTPError("Anthropic", resp)
+		return StreamResult{}, providerHTTPError("Anthropic", resp)
 	}
 
 	usage := LLMUsage{}
 	pending := map[int]*pendingTool{}
+	stopReason := ""
 	err = readSSE(resp.Body, func(data []byte) error {
 		var event anthropicEvent
 		if json.Unmarshal(data, &event) != nil {
@@ -278,6 +296,9 @@ func (e *LLMEngine) streamAnthropic(
 				}
 			}
 		case "message_delta":
+			if event.Delta != nil && event.Delta.StopReason != "" {
+				stopReason = event.Delta.StopReason
+			}
 			if event.Usage != nil {
 				if event.Usage.OutputTokens > 0 {
 					usage.Output = event.Usage.OutputTokens
@@ -295,11 +316,16 @@ func (e *LLMEngine) streamAnthropic(
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, usage, ctx.Err()
+			return StreamResult{Usage: usage}, ctx.Err()
 		}
-		return nil, usage, err
+		return StreamResult{Usage: usage}, err
 	}
-	return finalizeToolCalls(pending), usage, nil
+	return StreamResult{
+		ToolCalls:  finalizeToolCalls(pending),
+		Usage:      usage,
+		Truncated:  stopReason == "max_tokens",
+		StopReason: stopReason,
+	}, nil
 }
 
 // ---------------------------------------------------------------- OpenAI compatible
@@ -394,11 +420,14 @@ func (e *LLMEngine) streamOpenAI(
 	messages []LLMMessage,
 	tools []ToolSpec,
 	cb StreamCallbacks,
-) ([]LLMToolCall, LLMUsage, error) {
+) (StreamResult, error) {
 	payload := map[string]any{
 		"model":    cfg.Model,
 		"stream":   true,
 		"messages": openAIMessages(system, messages),
+	}
+	if cfg.MaxTokens > 0 {
+		payload["max_tokens"] = cfg.MaxTokens
 	}
 	if len(tools) > 0 {
 		specs := make([]map[string]any, 0, len(tools))
@@ -414,11 +443,11 @@ func (e *LLMEngine) streamOpenAI(
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, LLMUsage{}, err
+		return StreamResult{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIChatURL(cfg.Endpoint), bytes.NewReader(body))
 	if err != nil {
-		return nil, LLMUsage{}, err
+		return StreamResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -428,18 +457,18 @@ func (e *LLMEngine) streamOpenAI(
 	resp, err := e.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, LLMUsage{}, ctx.Err()
+			return StreamResult{}, ctx.Err()
 		}
-		return nil, LLMUsage{}, fmt.Errorf("请求模型端点失败：%w", err)
+		return StreamResult{}, fmt.Errorf("请求模型端点失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, LLMUsage{}, providerHTTPError("模型端点", resp)
+		return StreamResult{}, providerHTTPError("模型端点", resp)
 	}
 
 	usage := LLMUsage{}
 	pending := map[int]*pendingTool{}
-	var streamErr error
+	finishReason := ""
 	err = readSSE(resp.Body, func(data []byte) error {
 		if strings.TrimSpace(string(data)) == "[DONE]" {
 			return errSSEDone
@@ -456,6 +485,9 @@ func (e *LLMEngine) streamOpenAI(
 			usage.Output = chunk.Usage.CompletionTokens
 		}
 		for _, choice := range chunk.Choices {
+			if choice.FinishReason != "" {
+				finishReason = choice.FinishReason
+			}
 			delta := choice.Delta
 			if delta.Content != "" && cb.OnText != nil {
 				cb.OnText(delta.Content)
@@ -488,12 +520,17 @@ func (e *LLMEngine) streamOpenAI(
 		err = nil
 	}
 	if err != nil {
-		if streamErr == nil && ctx.Err() != nil {
-			return nil, usage, ctx.Err()
+		if ctx.Err() != nil {
+			return StreamResult{Usage: usage}, ctx.Err()
 		}
-		return nil, usage, err
+		return StreamResult{Usage: usage}, err
 	}
-	return finalizeToolCalls(pending), usage, nil
+	return StreamResult{
+		ToolCalls:  finalizeToolCalls(pending),
+		Usage:      usage,
+		Truncated:  finishReason == "length",
+		StopReason: finishReason,
+	}, nil
 }
 
 // ---------------------------------------------------------------- Tools and SSE
@@ -576,7 +613,7 @@ func RunProviderTest(cfg model.ProviderPrefs, apiKey string) model.TestResult {
 	received := false
 	streamCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	_, _, err := engine.Stream(streamCtx, cfg, apiKey, "You are a connectivity test.",
+	_, err := engine.Stream(streamCtx, cfg, apiKey, "You are a connectivity test.",
 		[]LLMMessage{{Role: "user", Text: "Reply with the single word: pong"}}, nil,
 		StreamCallbacks{OnText: func(string) {
 			if !received {
