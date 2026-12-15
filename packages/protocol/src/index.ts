@@ -70,6 +70,32 @@ export interface WorkspaceChanges {
   changes: FileChange[];
 }
 
+/** One entry in a git repository's recent commit history. */
+export interface GitCommit {
+  hash: string;
+  title: string;
+}
+
+/** Git repository info for the opened project (null when not a git work tree). */
+export interface GitRepoInfo {
+  /** Checked-out branch name (empty when HEAD is detached). */
+  branch?: string;
+  /** True when HEAD is not on a branch. */
+  detached?: boolean;
+  /** HEAD commit short hash. */
+  commitHash?: string;
+  /** HEAD commit subject (requires the git binary). */
+  commitTitle?: string;
+  /** Remote origin URL (empty when unset). */
+  remoteUrl?: string;
+  /** True when the work tree has uncommitted changes (requires git; undefined = unknown). */
+  dirty?: boolean;
+  /** Number of uncommitted entries (requires git). */
+  dirtyFiles?: number;
+  /** Most recent commits, newest first (requires git). */
+  recentCommits?: GitCommit[];
+}
+
 // ---------------------------------------------------------------- Symbols (outline)
 
 export const SymbolKindSchema = z.enum([
@@ -321,6 +347,64 @@ export interface SettingsApi {
   rebuildEmbeddings(): Promise<void>;
   terminalConfig(): Promise<TerminalConfig>;
   saveTerminalConfig(patch: TerminalConfigPatch): Promise<TerminalConfig>;
+  /** App-level dependency sources (name → local path), shared across projects. */
+  dependencies(): Promise<DependencyConfig[]>;
+  saveDependencies(list: DependencyConfig[]): Promise<DependencyConfig[]>;
+  /** Current project's dependency config state (merged view + trust state). */
+  projectDeps(): Promise<ProjectDepsView>;
+  /** Writes the project's .guanzhao/deps.json. */
+  saveProjectDeps(list: DependencyConfig[]): Promise<ProjectDepsView>;
+  /** Records the user's trust decision for the project's deps.json. */
+  trustProjectDeps(rootPath: string, trusted: boolean): Promise<ProjectDepsView>;
+  /** Per-dependency lexical index stats (lazy-built, BM25 + symbols). */
+  depIndexStats(): Promise<DepIndexStats[]>;
+  /** Rebuilds one dependency's lexical index by name. */
+  rebuildDepIndex(name: string): Promise<DepIndexStats[]>;
+}
+
+// ---------------------------------------------------------------- Dependency sources
+
+/** One configured dependency source (name → local checkout path). */
+export interface DependencyConfig {
+  name: string;
+  path: string;
+}
+
+/** One dependency source with runtime status (shown by settings / trust dialog). */
+export interface DependencyView {
+  name: string;
+  path: string;
+  /** "global" (app preferences) or "project" (.guanzhao/deps.json) */
+  scope: string;
+  /** Whether the path is an existing directory. */
+  available: boolean;
+}
+
+/** Current project's dependency configuration state. */
+export interface ProjectDepsView {
+  rootPath: string;
+  deps: DependencyView[];
+  /** An unconfirmed .guanzhao/deps.json exists. */
+  needsTrust: boolean;
+  trusted: boolean;
+}
+
+/** Asks the renderer to confirm a project's deps.json (deps:trust event). */
+export interface DepsTrustRequest {
+  rootPath: string;
+  deps: DependencyView[];
+}
+
+/** One dependency source's lexical index status (settings view). */
+export interface DepIndexStats {
+  name: string;
+  path: string;
+  files: number;
+  symbols: number;
+  chunks: number;
+  building: boolean;
+  /** false = not built yet (or empty). */
+  indexed: boolean;
 }
 
 // ---------------------------------------------------------------- Notes / annotations (M4)
@@ -399,6 +483,8 @@ export interface IndexProgressEvent {
   skipped: number;
   phase?: "lexical" | "vector";
   error?: string;
+  /** Indexing target: empty = project index, "dep:<name>" = a dependency source. */
+  source?: string;
 }
 
 export interface IndexApi {
@@ -558,6 +644,8 @@ export interface SessionReplay {
 export interface WorkspaceApi {
   /** Pops up a system directory picker when dir is empty */
   open(dir?: string): Promise<{ rootPath: string; name: string }>;
+  /** Git repository info for the opened project (null when not a git work tree). */
+  gitInfo(): Promise<GitRepoInfo | null>;
   getTree(relPath: string, depth?: number): Promise<FileNode[]>;
   readFile(relPath: string): Promise<TextDocument>;
   /** Non-ignored files and directories relative to the root, directories suffixed with "/". */

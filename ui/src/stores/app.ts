@@ -25,6 +25,7 @@ import type {
   CodeNote,
   DiagnosticInfo,
   FileNode,
+  GitRepoInfo,
   IndexProgressEvent,
   LocationRef,
   NoteAnchor,
@@ -147,6 +148,8 @@ interface AppState {
   pendingScope: "auto" | "file" | "project";
   indexProgress: IndexProgressEvent | null;
   indexDone: boolean;
+  /** Git repository info of the open project (null when not a git work tree). */
+  gitInfo: GitRepoInfo | null;
   diagnosticsByPath: Record<string, DiagnosticInfo[]>;
   /** Project/directory keyword search dock (bottom of the files+editor columns). */
   searchOpen: boolean;
@@ -248,6 +251,8 @@ interface AppState {
   reloadOpenDoc: (relPath: string) => Promise<void>;
   /** Safety net for missed watcher events (e.g. watch limits): re-read every open tab. */
   refreshOpenDocs: () => void;
+  /** Re-read the open project's git repository info (branch/HEAD/dirty state). */
+  refreshGitInfo: () => Promise<void>;
   /** Move an open tab after its file was renamed on disk. */
   renameOpenDoc: (oldPath: string, newPath: string) => Promise<void>;
   clearReveal: () => void;
@@ -477,6 +482,7 @@ export const useApp = create<AppState>((set, get) => ({
   notices: [],
   indexProgress: null,
   indexDone: false,
+  gitInfo: null,
   diagnosticsByPath: {},
   searchOpen: false,
   searchQuery: "",
@@ -566,6 +572,7 @@ export const useApp = create<AppState>((set, get) => ({
         expanded: { "": true },
         indexProgress: null,
         indexDone: false,
+        gitInfo: null,
         diagnosticsByPath: {},
         openDocs: [],
         scrollTops: {},
@@ -591,6 +598,7 @@ export const useApp = create<AppState>((set, get) => ({
         searchError: null,
       });
       searchEpoch += 1;
+      void get().refreshGitInfo();
 
       // After a restart the in-memory cache is empty: replay the project's last session so the
       // ask panel opens on the same thread instead of a blank conversation.
@@ -1148,6 +1156,12 @@ export const useApp = create<AppState>((set, get) => ({
       get().reportNotice(`索引失败：${p.error}`);
       return;
     }
+    // Dependency-source indexing shows in the topbar but never flips the
+    // project's indexDone state.
+    if (p.source?.startsWith("dep:")) {
+      set({ indexProgress: p });
+      return;
+    }
     // indexDone only means the lexical index is ready; the vector phase is shown separately
     if (p.phase === "vector") {
       set({ indexProgress: p });
@@ -1263,6 +1277,20 @@ export const useApp = create<AppState>((set, get) => ({
     // Project switching will re-read every tab from the new root anyway.
     if (get().workspaceSwitching) return;
     for (const doc of get().openDocs) void get().reloadOpenDoc(doc.path);
+  },
+
+  refreshGitInfo: async () => {
+    const rootPath = get().rootPath;
+    if (!rootPath) return;
+    const epoch = workspaceEpoch;
+    try {
+      const gitInfo = await window.guanzhao.workspace.gitInfo();
+      if (epoch !== workspaceEpoch || get().rootPath !== rootPath) return;
+      set({ gitInfo });
+    } catch {
+      if (epoch !== workspaceEpoch) return;
+      set({ gitInfo: null });
+    }
   },
 
   renameOpenDoc: async (oldPath, newPath) => {

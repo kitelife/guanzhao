@@ -1,9 +1,10 @@
 package app
 
 import (
-	"fmt"
+	"dev.guanzhao.app/internal/gitinfo"
 	"dev.guanzhao.app/internal/index"
 	"dev.guanzhao.app/internal/symbols"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -92,6 +93,9 @@ func (a *App) BuildContext(scope AskScope, question string, budget int) (string,
 	if !b.disabled["scope-code"] {
 		add(b.scopeCode(scope)...)
 	}
+	if !b.disabled["git"] {
+		add(b.gitSection()...)
+	}
 	if !b.disabled["symbol-structure"] {
 		add(b.structure(scope)...)
 	}
@@ -115,6 +119,43 @@ func (a *App) BuildContext(scope AskScope, question string, budget int) (string,
 		ids = append(ids, section.id)
 	}
 	return strings.Join(parts, "\n\n"), ids
+}
+
+func (b *contextBuilder) gitSection() []contextSection {
+	info, ok := gitinfo.Info(b.ws.Root())
+	if !ok {
+		return nil
+	}
+	lines := []string{}
+	if info.Detached {
+		lines = append(lines, "- HEAD 游离于 "+info.CommitHash)
+	} else if info.Branch != "" {
+		lines = append(lines, "- 分支："+info.Branch+" @ "+info.CommitHash)
+	}
+	if info.CommitTitle != "" {
+		lines = append(lines, "- HEAD 提交："+info.CommitTitle)
+	}
+	if info.RemoteURL != "" {
+		lines = append(lines, "- 远程："+info.RemoteURL)
+	}
+	if info.Dirty != nil {
+		if *info.Dirty {
+			lines = append(lines, fmt.Sprintf("- ⚠️ 工作区有 %d 项未提交改动，读到的代码可能与 HEAD 提交不一致。", info.DirtyFiles))
+		} else {
+			lines = append(lines, "- 工作区干净，代码与 HEAD 提交一致。")
+		}
+	}
+	if len(info.RecentCommits) > 1 {
+		recent := make([]string, 0, len(info.RecentCommits))
+		for _, commit := range info.RecentCommits {
+			recent = append(recent, commit.Hash+" "+commit.Title)
+		}
+		lines = append(lines, "- 最近提交："+strings.Join(recent, " / "))
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return []contextSection{{id: "git", title: "Git 仓库状态", content: strings.Join(lines, "\n"), priority: 85}}
 }
 
 func (b *contextBuilder) scopeCode(scope AskScope) []contextSection {

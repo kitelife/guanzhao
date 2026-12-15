@@ -1,6 +1,10 @@
 package app
 
-import "context"
+import (
+	"context"
+
+	"dev.guanzhao.app/internal/gitinfo"
+)
 
 // Binding layer: exposes only the APIs the renderer needs
 // (internal methods do not appear in the TypeScript client).
@@ -9,6 +13,13 @@ type workspaceAPI struct{ app *App }
 
 func (a workspaceAPI) Open(ctx context.Context, dir string) (OpenResult, error) {
 	return a.app.workspace.Open(ctx, dir)
+}
+func (a workspaceAPI) GitInfo() (*GitRepoInfo, error) {
+	info, ok := gitinfo.Info(a.app.workspace.Root())
+	if !ok {
+		return nil, nil
+	}
+	return &info, nil
 }
 func (a workspaceAPI) GetTree(relPath string) ([]FileNode, error) {
 	return a.app.workspace.Tree(relPath)
@@ -139,6 +150,27 @@ func (a settingsAPI) SaveTerminalConfig(patch TerminalConfigPatch) (TerminalConf
 func (a settingsAPI) MaxToolRounds() int { return a.app.settings.MaxToolRounds() }
 func (a settingsAPI) SetMaxToolRounds(rounds int) (int, error) {
 	return a.app.settings.SetMaxToolRounds(rounds)
+}
+func (a settingsAPI) Dependencies() []DependencyConfig {
+	return a.app.settings.Dependencies()
+}
+func (a settingsAPI) SaveDependencies(list []DependencyConfig) ([]DependencyConfig, error) {
+	return a.app.settings.SaveDependencies(list)
+}
+func (a settingsAPI) ProjectDeps() ProjectDepsView {
+	return a.app.settings.ProjectDeps()
+}
+func (a settingsAPI) SaveProjectDeps(list []DependencyConfig) (ProjectDepsView, error) {
+	return a.app.settings.SaveProjectDeps(list)
+}
+func (a settingsAPI) TrustProjectDeps(root string, trusted bool) (ProjectDepsView, error) {
+	return a.app.settings.TrustProjectDeps(root, trusted)
+}
+func (a settingsAPI) DepIndexStats() []DepIndexStats {
+	return a.app.settings.DepIndexStats()
+}
+func (a settingsAPI) RebuildDepIndex(name string) ([]DepIndexStats, error) {
+	return a.app.settings.RebuildDepIndex(name)
 }
 func (a settingsAPI) LspStatus() []LspServerStatus { return a.app.settings.LspStatus() }
 func (a settingsAPI) PathEnv() string              { return a.app.settings.PathEnv() }

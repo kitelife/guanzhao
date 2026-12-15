@@ -1,6 +1,7 @@
 package prefs
 
 import (
+	"dev.guanzhao.app/internal/deps"
 	"dev.guanzhao.app/internal/model"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,8 @@ type prefsFile struct {
 	MaxToolRounds int `json:"maxToolRounds"`
 	// Terminal holds the integrated terminal's configuration and panel height.
 	Terminal model.TerminalPrefs `json:"terminal"`
+	// Dependencies holds the app-level dependency sources (name → local path).
+	Dependencies []model.DependencyConfig `json:"dependencies,omitempty"`
 	// Keys are stored in the system keychain when possible; if the keychain is unavailable
 	// (e.g., Linux without libsecret), they fall back to these fields.
 	APIKeyFallback         string `json:"apiKey,omitempty"`
@@ -164,6 +167,7 @@ func (p *Preferences) load() {
 		parsed.MaxToolRounds = maxToolRounds
 	}
 	parsed.Terminal = normalizeTerminalPrefs(parsed.Terminal)
+	parsed.Dependencies = normalizeDependencies(parsed.Dependencies)
 	p.data = parsed
 	// Key lookup: keychain first, then file fallback.
 	if secret, err := p.secret.Get(embeddingKeyName); err == nil && len(secret) > 0 {
@@ -597,4 +601,54 @@ func clampBatch(n int) int {
 		return 128
 	}
 	return n
+}
+
+// normalizeDependencies trims entries and drops invalid ones (bad names kept as-is;
+// path existence is validated at use time so a temporarily missing checkout does
+// not wipe the config).
+func normalizeDependencies(list []model.DependencyConfig) []model.DependencyConfig {
+	out := make([]model.DependencyConfig, 0, len(list))
+	for _, dep := range list {
+		dep.Name = strings.TrimSpace(dep.Name)
+		dep.Path = strings.TrimSpace(dep.Path)
+		if dep.Name == "" || dep.Path == "" {
+			continue
+		}
+		out = append(out, dep)
+	}
+	return out
+}
+
+// Dependencies returns the app-level dependency sources.
+func (p *Preferences) Dependencies() []model.DependencyConfig {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]model.DependencyConfig(nil), p.data.Dependencies...)
+}
+
+// SetDependencies replaces the app-level dependency sources (each entry must
+// have a valid name and an existing directory that is neither / nor $HOME).
+func (p *Preferences) SetDependencies(list []model.DependencyConfig) error {
+	if len(list) > deps.MaxDeps {
+		return fmt.Errorf("依赖数量不能超过 %d 个", deps.MaxDeps)
+	}
+	next := make([]model.DependencyConfig, 0, len(list))
+	names := map[string]bool{}
+	for _, dep := range list {
+		dep.Name = strings.TrimSpace(dep.Name)
+		dep.Path = deps.ExpandPath(dep.Path, "")
+		if err := deps.Validate(dep); err != nil {
+			return fmt.Errorf("依赖「%s」: %v", dep.Name, err)
+		}
+		if names[dep.Name] {
+			return fmt.Errorf("依赖名「%s」重复", dep.Name)
+		}
+		names[dep.Name] = true
+		next = append(next, dep)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.data.Dependencies = next
+	p.saveLocked()
+	return nil
 }

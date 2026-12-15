@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"dev.guanzhao.app/internal/deps"
 	"dev.guanzhao.app/internal/fonts"
 	"dev.guanzhao.app/internal/index"
 	"dev.guanzhao.app/internal/lsp"
@@ -31,6 +32,7 @@ var (
 	openProjectEvent      = mygo.NewEvent[bool]("project:open")
 	workspaceChangedEvent = mygo.NewEvent[WorkspaceChanges]("workspace:changed")
 	terminalChangedEvent  = mygo.NewEvent[TerminalStatus]("terminal:changed")
+	depsTrustEvent        = mygo.NewEvent[DepsTrustRequest]("deps:trust")
 )
 
 // App wires up all services and the window.
@@ -41,6 +43,8 @@ type App struct {
 	reading    *reading.Store
 	prefs      *Preferences
 	index      *Index
+	deps       *deps.Store
+	depIndex   *deps.IndexManager
 	embedLocal *embedlocal.Manager
 	chat       *Chat
 	lsp        *Lsp
@@ -68,6 +72,9 @@ func New() *App {
 	a.notes = notes.New(func() { _ = notesChangedEvent.Broadcast(true) })
 	a.reading = reading.New(userData)
 	a.prefs = prefs.New(userData)
+	a.deps = deps.NewStore(userData, a.prefs.Dependencies)
+	a.depIndex = deps.NewIndexManager(userData)
+	a.depIndex.SetProgress(a.emitDepIndexProgress)
 	a.index = index.New(a.workspace)
 	a.lsp = lsp.New()
 	a.settings = &Settings{app: a}
@@ -118,6 +125,53 @@ func (a *App) onWorkspaceOpened(root string) {
 	a.index.Attach(context.Background(), a.userData, a.emitIndexProgress)
 	a.startWorkspaceWatch(root)
 	a.terminal.SyncWorkspace(root)
+	a.checkDepsTrust(root)
+}
+
+// depsList returns the merged dependency sources for the current project.
+func (a *App) depsList() []deps.Dependency {
+	if a.deps == nil {
+		return nil
+	}
+	return a.deps.Resolve(a.workspace.Root())
+}
+
+// warmDepIndexes lazily attaches lexical indexes for the current project's
+// configured dependency sources so the first search does not pay the build
+// cost. Inferred module-cache sources stay lazy (a go.mod can list dozens of
+// modules; they index on first search instead).
+func (a *App) warmDepIndexes() {
+	configured := make([]deps.Dependency, 0, len(a.depsList()))
+	for _, dep := range a.depsList() {
+		if dep.Scope != "gomod" {
+			configured = append(configured, dep)
+		}
+	}
+	a.depIndex.Warm(configured)
+}
+
+// emitDepIndexProgress forwards dependency index progress with a "dep:<name>"
+// source so the renderer can tell it apart from project indexing.
+func (a *App) emitDepIndexProgress(depPath string, progress IndexProgress) {
+	progress.Source = "dep:" + filepath.Base(depPath)
+	for _, dep := range a.depsList() {
+		if dep.Path == depPath {
+			progress.Source = "dep:" + dep.Name
+			break
+		}
+	}
+	a.emitIndexProgress(progress)
+}
+
+// checkDepsTrust asks the renderer to confirm an unconfirmed project deps.json.
+func (a *App) checkDepsTrust(root string) {
+	if a.deps == nil {
+		return
+	}
+	view := a.deps.ProjectView(root)
+	if view.NeedsTrust {
+		_ = depsTrustEvent.Broadcast(DepsTrustRequest{RootPath: root, Deps: view.Deps})
+	}
 }
 
 func (a *App) startWorkspaceWatch(root string) {
@@ -345,6 +399,7 @@ func (a *App) shutdown() {
 		manager.Close()
 	}
 	a.index.Close()
+	a.depIndex.Close()
 	a.chat.Close()
 	a.lsp.Close()
 }

@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"dev.guanzhao.app/internal/codetool"
+	"dev.guanzhao.app/internal/deps"
 	"dev.guanzhao.app/internal/ids"
 	"dev.guanzhao.app/internal/llm"
 	"encoding/json"
@@ -121,6 +122,7 @@ func (c *Chat) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
 		sessionID = ids.New()
 	}
 	contextText, _ := c.app.BuildContext(req.Scope, question, BudgetForWindow(cfg.ContextWindow))
+	c.app.warmDepIndexes()
 
 	c.store.ensureSession(sessionID, c.workspace(), question)
 	c.store.addMessage(chatMessage{
@@ -160,6 +162,12 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 	system := SystemPrompt
 	if root := c.app.workspace.Root(); root != "" {
 		system += "\n\n当前项目根：" + root
+	}
+	depList := c.app.depsList()
+	if len(depList) > 0 {
+		system += "\n\n可用依赖源（本地代码库，用 list_deps 查看详情；get_symbols/read_scope 的 path 用 " +
+			"dep:<依赖名>/<相对路径> 读取，行号与引用格式同项目文件，但引用时保留 dep: 前缀）：" +
+			depNamesSummary(depList)
 	}
 
 	for round := 0; round < maxRounds; round++ {
@@ -215,7 +223,12 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 			if strings.TrimSpace(call.Arguments) != "" {
 				_ = json.Unmarshal([]byte(call.Arguments), &args)
 			}
-			result, isError := codetool.Run(c.app.index, c.app.workspace.Root(), call.Name, args)
+			result, isError := codetool.Run(codetool.Env{
+				Index:  c.app.index,
+				Root:   c.app.workspace.Root(),
+				Deps:   depList,
+				DepIdx: c.app.depIndex,
+			}, call.Name, args)
 			c.send(ChatStreamEvent{Kind: "tool_end", SessionID: sessionID, ToolName: call.Name, OK: !isError})
 			history = append(history, LLMMessage{
 				Role: "tool", Text: result, ToolResultID: call.ID,
@@ -236,6 +249,20 @@ func (c *Chat) run(ctx context.Context, run *chatRun, sessionID string, cfg Prov
 		Kind: "error", SessionID: sessionID,
 		Message: fmt.Sprintf("工具调用轮次已达上限（%d 轮），请缩小问题范围后重试。", maxRounds),
 	})
+}
+
+// depsList returns the merged dependency sources for the current project.
+func (c *Chat) depsList() []deps.Dependency {
+	return c.app.depsList()
+}
+
+// depNamesSummary renders dependency names for the system prompt.
+func depNamesSummary(depList []deps.Dependency) string {
+	names := make([]string, 0, len(depList))
+	for _, dep := range depList {
+		names = append(names, dep.Name)
+	}
+	return strings.Join(names, "、") + "。"
 }
 
 func (c *Chat) recordUser(sessionID, message string) {

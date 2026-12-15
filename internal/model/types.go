@@ -86,6 +86,9 @@ type IndexProgress struct {
 	Skipped int    `json:"skipped"`
 	Phase   string `json:"phase,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Source distinguishes the indexing target: empty (or "project") for the
+	// project index, "dep:<name>" for a dependency source.
+	Source string `json:"source,omitempty"`
 }
 
 type IndexStats struct {
@@ -419,6 +422,33 @@ type OpenResult struct {
 	Name     string `json:"name"`
 }
 
+// GitCommit is one entry in a git repository's recent commit history.
+type GitCommit struct {
+	Hash  string `json:"hash"`
+	Title string `json:"title"`
+}
+
+// GitRepoInfo describes the opened project's git repository
+// (nil when the project is not a git work tree).
+type GitRepoInfo struct {
+	// Branch is the checked-out branch name (empty when HEAD is detached).
+	Branch string `json:"branch,omitempty"`
+	// Detached is true when HEAD is not on a branch.
+	Detached bool `json:"detached,omitempty"`
+	// CommitHash is the HEAD commit's short hash.
+	CommitHash string `json:"commitHash,omitempty"`
+	// CommitTitle is the HEAD commit's subject (needs the git binary).
+	CommitTitle string `json:"commitTitle,omitempty"`
+	// RemoteURL is the remote origin's URL (empty when unset).
+	RemoteURL string `json:"remoteUrl,omitempty"`
+	// Dirty reports uncommitted changes (needs the git binary; nil = unknown).
+	Dirty *bool `json:"dirty,omitempty"`
+	// DirtyFiles is the number of uncommitted entries (needs the git binary).
+	DirtyFiles int `json:"dirtyFiles,omitempty"`
+	// RecentCommits lists the most recent commits (needs the git binary).
+	RecentCommits []GitCommit `json:"recentCommits,omitempty"`
+}
+
 // EmbeddingPrefs is the persisted vector-retrieval configuration.
 type EmbeddingPrefs struct {
 	Enabled   bool   `json:"enabled"`
@@ -496,4 +526,52 @@ type TerminalFrame struct {
 type TerminalPrefs struct {
 	TerminalConfig
 	PanelHeight int `json:"panelHeight"`
+}
+
+// DependencyConfig maps a dependency name to a local source checkout that the
+// read-only tools may access through the "dep:<name>/..." path namespace.
+type DependencyConfig struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// DependencyView is one configured dependency source with runtime status
+// (shown by the settings page and the trust dialog).
+type DependencyView struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// Scope is "global" (app preferences) or "project" (.guanzhao/deps.json).
+	Scope string `json:"scope"`
+	// Available reports whether the path is an existing directory.
+	Available bool `json:"available"`
+}
+
+// ProjectDepsView is the current project's dependency configuration state.
+type ProjectDepsView struct {
+	RootPath string           `json:"rootPath"`
+	Deps     []DependencyView `json:"deps"`
+	// NeedsTrust is true when an unconfirmed .guanzhao/deps.json exists.
+	NeedsTrust bool `json:"needsTrust"`
+	// Trusted is true when the project's deps.json has been confirmed.
+	Trusted bool `json:"trusted"`
+}
+
+// DepsTrustRequest asks the renderer to confirm a project's deps.json
+// (broadcast when a project with an unconfirmed config is opened).
+type DepsTrustRequest struct {
+	RootPath string           `json:"rootPath"`
+	Deps     []DependencyView `json:"deps"`
+}
+
+// DepIndexStats is one dependency source's lexical index status (settings view).
+type DepIndexStats struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// Files/Symbols/Chunks are the index counts (zero when not built).
+	Files    int  `json:"files"`
+	Symbols  int  `json:"symbols"`
+	Chunks   int  `json:"chunks"`
+	Building bool `json:"building"`
+	// Indexed reports whether the index has content (false = not built yet or empty).
+	Indexed bool `json:"indexed"`
 }

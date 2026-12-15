@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"dev.guanzhao.app/internal/deps"
 	"dev.guanzhao.app/internal/embedding"
 	"dev.guanzhao.app/internal/llm"
 	"dev.guanzhao.app/internal/symbols"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,6 +21,7 @@ import (
 // (order matches the settings page).
 var providerRegistry = []ContextProviderInfo{
 	{ID: "scope-code", DisplayName: "目标代码", Description: "按作用域取目标文件/代码块/类/函数的完整代码，并附带所属符号签名。"},
+	{ID: "git", DisplayName: "Git 仓库状态", Description: "注入当前分支、HEAD 提交与工作区改动状态，帮助模型确认所读代码的版本。"},
 	{ID: "symbol-structure", DisplayName: "符号结构", Description: "函数提问时补充所属类签名与同类其他方法签名，帮助理解调用关系。"},
 	{ID: "repo-map", DisplayName: "Repo Map", Description: "项目级提问时提供签名级项目结构摘要（引用度 + 查询聚焦排序）。"},
 	{ID: "project-files", DisplayName: "项目文件树", Description: "索引尚未就绪时的项目级降级上下文：文件列表摘要。"},
@@ -170,6 +173,95 @@ func (s *Settings) SetMaxToolRounds(rounds int) (int, error) {
 		return 0, err
 	}
 	return s.app.prefs.MaxToolRounds(), nil
+}
+
+// Dependencies returns the app-level dependency sources.
+func (s *Settings) Dependencies() []DependencyConfig {
+	return s.app.prefs.Dependencies()
+}
+
+// SaveDependencies replaces the app-level dependency sources.
+func (s *Settings) SaveDependencies(list []DependencyConfig) ([]DependencyConfig, error) {
+	if err := s.app.prefs.SetDependencies(list); err != nil {
+		return nil, err
+	}
+	return s.app.prefs.Dependencies(), nil
+}
+
+// ProjectDeps returns the current project's dependency configuration state
+// (merged view, plus trust state of .guanzhao/deps.json).
+func (s *Settings) ProjectDeps() ProjectDepsView {
+	if s.app.deps == nil {
+		return ProjectDepsView{Deps: []DependencyView{}}
+	}
+	return s.app.deps.ProjectView(s.app.workspace.Root())
+}
+
+// SaveProjectDeps writes the project's .guanzhao/deps.json and asks for trust
+// confirmation when it introduces a new file.
+func (s *Settings) SaveProjectDeps(list []DependencyConfig) (ProjectDepsView, error) {
+	root := s.app.workspace.Root()
+	if root == "" {
+		return ProjectDepsView{}, errors.New("工作区未打开")
+	}
+	if err := deps.WriteProjectConfig(root, list); err != nil {
+		return ProjectDepsView{}, err
+	}
+	s.app.checkDepsTrust(root)
+	return s.ProjectDeps(), nil
+}
+
+// TrustProjectDeps records the user's decision for a project's deps.json.
+func (s *Settings) TrustProjectDeps(root string, trusted bool) (ProjectDepsView, error) {
+	if s.app.deps == nil {
+		return ProjectDepsView{}, errors.New("依赖源服务未初始化")
+	}
+	if root == "" || root != s.app.workspace.Root() {
+		return ProjectDepsView{}, errors.New("项目未打开")
+	}
+	if err := s.app.deps.SetTrusted(root, trusted); err != nil {
+		return ProjectDepsView{}, err
+	}
+	return s.app.deps.ProjectView(root), nil
+}
+
+// DepIndexStats returns per-dependency lexical index stats for the settings page.
+func (s *Settings) DepIndexStats() []DepIndexStats {
+	out := []DepIndexStats{}
+	if s.app.depIndex == nil {
+		return out
+	}
+	for _, dep := range s.app.depsList() {
+		entry := DepIndexStats{Name: dep.Name, Path: dep.Path}
+		if stats, ok := s.app.depIndex.StatsOf(dep.Path); ok {
+			entry.Files = stats.Files
+			entry.Symbols = stats.Symbols
+			entry.Chunks = stats.Chunks
+			entry.Building = stats.Building
+			entry.Indexed = stats.Chunks > 0
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// RebuildDepIndex rebuilds one dependency's lexical index (settings button).
+func (s *Settings) RebuildDepIndex(name string) ([]DepIndexStats, error) {
+	if s.app.depIndex == nil {
+		return nil, errors.New("依赖索引服务未初始化")
+	}
+	for _, dep := range s.app.depsList() {
+		if dep.Name != name {
+			continue
+		}
+		if _, ok := s.app.depIndex.StatsOf(dep.Path); ok {
+			s.app.depIndex.Rebuild(dep.Path)
+		} else {
+			_ = s.app.depIndex.IndexOf(dep.Path)
+		}
+		return s.DepIndexStats(), nil
+	}
+	return nil, errors.New("未知依赖：" + name)
 }
 
 // ProviderConfig returns the chat model config view (never returns the plaintext key).

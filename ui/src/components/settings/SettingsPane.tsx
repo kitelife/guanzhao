@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useApp } from "../../stores/app";
 import { Field, SectionHead } from "./primitives";
+import { DepsSection } from "./DepsSection";
 import { EmbeddingSection, type EmbeddingDraft } from "./EmbeddingSection";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { TerminalSection } from "./TerminalSection";
@@ -42,6 +43,7 @@ type SectionID =
   | "model"
   | "providers"
   | "embedding"
+  | "deps"
   | "diagnostics";
 
 const SECTIONS: { id: SectionID; label: string }[] = [
@@ -52,6 +54,7 @@ const SECTIONS: { id: SectionID; label: string }[] = [
   { id: "model", label: "模型与对话" },
   { id: "providers", label: "上下文提供者" },
   { id: "embedding", label: "语义检索" },
+  { id: "deps", label: "依赖源" },
   { id: "diagnostics", label: "诊断与维护" },
 ];
 
@@ -933,6 +936,8 @@ export function SettingsPane({
                   onRebuild={rebuildEmbeddings}
                 />
               )}
+
+              {section === "deps" && <DepsSection />}
 
               {section === "diagnostics" && (
                 <section className="settings-section">

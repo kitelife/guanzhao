@@ -54,6 +54,50 @@ export interface ContextProviderInfo {
   enabled: boolean;
 }
 
+/** DepIndexStats is one dependency source's lexical index status (settings view). */
+export interface DepIndexStats {
+  name: string;
+  path: string;
+  /** Files/Symbols/Chunks are the index counts (zero when not built). */
+  files: number;
+  symbols: number;
+  chunks: number;
+  building: boolean;
+  /** Indexed reports whether the index has content (false = not built yet or empty). */
+  indexed: boolean;
+}
+
+/**
+ * DependencyConfig maps a dependency name to a local source checkout that the
+ * read-only tools may access through the "dep:<name>/..." path namespace.
+ */
+export interface DependencyConfig {
+  name: string;
+  path: string;
+}
+
+/**
+ * DependencyView is one configured dependency source with runtime status
+ * (shown by the settings page and the trust dialog).
+ */
+export interface DependencyView {
+  name: string;
+  path: string;
+  /** Scope is "global" (app preferences) or "project" (.guanzhao/deps.json). */
+  scope: string;
+  /** Available reports whether the path is an existing directory. */
+  available: boolean;
+}
+
+/**
+ * DepsTrustRequest asks the renderer to confirm a project's deps.json
+ * (broadcast when a project with an unconfirmed config is opened).
+ */
+export interface DepsTrustRequest {
+  rootPath: string;
+  deps: DependencyView[];
+}
+
 export interface DiagnosticInfo {
   path: string;
   range: Range;
@@ -174,6 +218,35 @@ export interface FontGroupPatch {
   size?: number;
 }
 
+/** GitCommit is one entry in a git repository's recent commit history. */
+export interface GitCommit {
+  hash: string;
+  title: string;
+}
+
+/**
+ * GitRepoInfo describes the opened project's git repository
+ * (nil when the project is not a git work tree).
+ */
+export interface GitRepoInfo {
+  /** Branch is the checked-out branch name (empty when HEAD is detached). */
+  branch?: string;
+  /** Detached is true when HEAD is not on a branch. */
+  detached?: boolean;
+  /** CommitHash is the HEAD commit's short hash. */
+  commitHash?: string;
+  /** CommitTitle is the HEAD commit's subject (needs the git binary). */
+  commitTitle?: string;
+  /** RemoteURL is the remote origin's URL (empty when unset). */
+  remoteUrl?: string;
+  /** Dirty reports uncommitted changes (needs the git binary; nil = unknown). */
+  dirty?: boolean;
+  /** DirtyFiles is the number of uncommitted entries (needs the git binary). */
+  dirtyFiles?: number;
+  /** RecentCommits lists the most recent commits (needs the git binary). */
+  recentCommits?: GitCommit[];
+}
+
 export interface HoverInfo {
   contents: string;
   range?: Range;
@@ -186,6 +259,11 @@ export interface IndexProgress {
   skipped: number;
   phase?: string;
   error?: string;
+  /**
+   * Source distinguishes the indexing target: empty (or "project") for the
+   * project index, "dep:<name>" for a dependency source.
+   */
+  source?: string;
 }
 
 export interface IndexStats {
@@ -255,6 +333,16 @@ export interface OpenResult {
 export interface Position {
   line: number;
   column: number;
+}
+
+/** ProjectDepsView is the current project's dependency configuration state. */
+export interface ProjectDepsView {
+  rootPath: string;
+  deps: DependencyView[];
+  /** NeedsTrust is true when an unconfirmed .guanzhao/deps.json exists. */
+  needsTrust: boolean;
+  /** Trusted is true when the project's deps.json has been confirmed. */
+  trusted: boolean;
 }
 
 /** ProviderConfig is the chat model config (the API key is never returned). */
@@ -453,6 +541,7 @@ export interface WorkspaceChanges {
 
 export const Workspace = {
   getTree: bind<[string], FileNode[]>("Workspace.GetTree", (relPath: string) => [relPath]),
+  gitInfo: bind<[], GitRepoInfo | null>("Workspace.GitInfo", () => []),
   listPaths: bind<[number], string[]>("Workspace.ListPaths", (limit: number) => [limit]),
   open: bind<[string], OpenResult>("Workspace.Open", (dir: string) => [dir]),
   readFile: bind<[string], TextDocument>("Workspace.ReadFile", (relPath: string) => [relPath]),
@@ -512,16 +601,22 @@ export const Terminal = {
 
 export const Settings = {
   contextProviders: bind<[], ContextProviderInfo[]>("Settings.ContextProviders", () => []),
+  depIndexStats: bind<[], DepIndexStats[]>("Settings.DepIndexStats", () => []),
+  dependencies: bind<[], DependencyConfig[]>("Settings.Dependencies", () => []),
   embeddingConfig: bind<[], EmbeddingConfigView>("Settings.EmbeddingConfig", () => []),
   fonts: bind<[], FontConfig>("Settings.Fonts", () => []),
   installLsp: bind<[string], InstallResult>("Settings.InstallLsp", (command: string) => [command]),
   lspStatus: bind<[], LspServerStatus[]>("Settings.LspStatus", () => []),
   maxToolRounds: bind<[], number>("Settings.MaxToolRounds", () => []),
   pathEnv: bind<[], string>("Settings.PathEnv", () => []),
+  projectDeps: bind<[], ProjectDepsView>("Settings.ProjectDeps", () => []),
   providerConfig: bind<[], ProviderConfig>("Settings.ProviderConfig", () => []),
+  rebuildDepIndex: bind<[string], DepIndexStats[]>("Settings.RebuildDepIndex", (name: string) => [name]),
   rebuildEmbeddings: bind<[], void>("Settings.RebuildEmbeddings", () => []),
   rebuildIndex: bind<[], void>("Settings.RebuildIndex", () => []),
+  saveDependencies: bind<[DependencyConfig[]], DependencyConfig[]>("Settings.SaveDependencies", (list: DependencyConfig[]) => [list]),
   saveEmbeddingConfig: bind<[EmbeddingConfigPatch], EmbeddingConfigView>("Settings.SaveEmbeddingConfig", (patch: EmbeddingConfigPatch) => [patch]),
+  saveProjectDeps: bind<[DependencyConfig[]], ProjectDepsView>("Settings.SaveProjectDeps", (list: DependencyConfig[]) => [list]),
   saveProviderConfig: bind<[ProviderConfigPatch], ProviderConfig>("Settings.SaveProviderConfig", (patch: ProviderConfigPatch) => [patch]),
   saveTerminalConfig: bind<[TerminalConfigPatch], TerminalConfig>("Settings.SaveTerminalConfig", (patch: TerminalConfigPatch) => [patch]),
   setContextProvider: bind<[string, boolean], ContextProviderInfo[]>("Settings.SetContextProvider", (id: string, enabled: boolean) => [id, enabled]),
@@ -532,6 +627,7 @@ export const Settings = {
   testEmbedding: bind<[EmbeddingTestInput], EmbeddingTestResult>("Settings.TestEmbedding", (input: EmbeddingTestInput) => [input]),
   testProvider: bind<[ProviderTestInput], TestResult>("Settings.TestProvider", (input: ProviderTestInput) => [input]),
   theme: bind<[], string>("Settings.Theme", () => []),
+  trustProjectDeps: bind<[string, boolean], ProjectDepsView>("Settings.TrustProjectDeps", (root: string, trusted: boolean) => [root, trusted]),
 } as const;
 
 /** Fonts lists installed system font families for the settings font picker. */
@@ -560,4 +656,5 @@ export const events = {
   projectOpen: event<boolean>("project:open"),
   workspaceChanged: event<WorkspaceChanges>("workspace:changed"),
   terminalChanged: event<TerminalStatus>("terminal:changed"),
+  depsTrust: event<DepsTrustRequest>("deps:trust"),
 } as const;

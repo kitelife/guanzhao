@@ -12,6 +12,7 @@ import { NoticeBell, NoticeToasts } from "./components/layout/NoticeCenter";
 import { ProjectTabs } from "./components/layout/ProjectTabs";
 import { SearchResultsPanel } from "./components/search/SearchResultsPanel";
 import { SettingsPane } from "./components/settings/SettingsPane";
+import { DepsTrustDialog } from "./components/deps/DepsTrustDialog";
 import { TerminalDock } from "./components/terminal/TerminalDock";
 import { appEvents } from "./api/bridge";
 import { isCancellationReason, isCancellationText } from "./lib/errors";
@@ -70,6 +71,8 @@ export default function App() {
   const handleDiagnosticsEvent = useApp((s) => s.handleDiagnosticsEvent);
   const handleWorkspaceChange = useApp((s) => s.handleWorkspaceChange);
   const refreshOpenDocs = useApp((s) => s.refreshOpenDocs);
+  const refreshGitInfo = useApp((s) => s.refreshGitInfo);
+  const gitInfo = useApp((s) => s.gitInfo);
   const refreshNotes = useApp((s) => s.refreshNotes);
   const indexProgress = useApp((s) => s.indexProgress);
   const indexDone = useApp((s) => s.indexDone);
@@ -249,34 +252,69 @@ export default function App() {
   ]);
 
   // Safety net for platforms/watch limits where an event can be missed: re-read the
-  // open tabs when the window regains focus.
+  // open tabs when the window regains focus. Git state is pull-based by design
+  // (the watcher ignores .git): refresh it here to pick up branch switches made
+  // in the integrated terminal.
   useEffect(() => {
     const onFocus = () => {
-      if (!document.hidden) refreshOpenDocs();
+      if (document.hidden) return;
+      refreshOpenDocs();
+      void refreshGitInfo();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refreshOpenDocs]);
+  }, [refreshOpenDocs, refreshGitInfo]);
 
   const vectorPhase = indexProgress?.phase === "vector";
+  const depSource = indexProgress?.source?.startsWith("dep:") ? indexProgress.source.slice(4) : "";
+  const depPhase = depSource !== "" && !vectorPhase;
   const vectorBusy =
     vectorPhase && (indexProgress?.total ?? 0) > 0 && (indexProgress?.done ?? 0) < (indexProgress?.total ?? 0);
-  const indexLabel = vectorPhase
-    ? vectorBusy
-      ? `向量索引 ${indexProgress?.done ?? 0}/${indexProgress?.total ?? 0}`
-      : indexProgress?.error
-        ? "向量索引失败"
-        : "向量索引就绪"
-    : indexProgress && !indexDone
-      ? `索引中 ${indexProgress.done}/${indexProgress.total}`
-      : indexDone
-        ? "索引就绪"
-        : "未索引";
-  const indexTitle = vectorPhase
-    ? indexProgress?.error ?? `向量索引：${indexProgress?.current || "完成"}`
-    : indexProgress && !indexDone
-      ? `正在索引 ${indexProgress.current}`
-      : "索引就绪（项目级提问/检索可用）";
+  const depBusy = (indexProgress?.total ?? 0) > 0 && (indexProgress?.done ?? 0) < (indexProgress?.total ?? 0);
+  const indexLabel = depPhase
+    ? depBusy
+      ? `依赖索引 ${depSource} ${indexProgress?.done ?? 0}/${indexProgress?.total ?? 0}`
+      : "依赖索引就绪"
+    : vectorPhase
+      ? vectorBusy
+        ? `向量索引 ${indexProgress?.done ?? 0}/${indexProgress?.total ?? 0}`
+        : indexProgress?.error
+          ? "向量索引失败"
+          : "向量索引就绪"
+      : indexProgress && !indexDone
+        ? `索引中 ${indexProgress.done}/${indexProgress.total}`
+        : indexDone
+          ? "索引就绪"
+          : "未索引";
+  const indexTitle = depPhase
+    ? `依赖索引 ${depSource}：${indexProgress?.current || "完成"}`
+    : vectorPhase
+      ? indexProgress?.error ?? `向量索引：${indexProgress?.current || "完成"}`
+      : indexProgress && !indexDone
+        ? `正在索引 ${indexProgress.current}`
+        : "索引就绪（项目级提问/检索可用）";
+
+  const gitLabel = gitInfo
+    ? gitInfo.detached
+      ? `HEAD 游离 @ ${gitInfo.commitHash ?? ""}`
+      : `${gitInfo.branch ?? ""} @ ${gitInfo.commitHash ?? ""}`
+    : "";
+  const gitDirty = gitInfo?.dirty === true;
+  const gitTitleLines = (() => {
+    if (!gitInfo) return "";
+    const lines: string[] = [];
+    lines.push(gitInfo.detached ? `HEAD 游离于 ${gitInfo.commitHash ?? ""}` : `分支：${gitInfo.branch ?? ""}`);
+    if (gitInfo.commitTitle) lines.push(`HEAD 提交：${gitInfo.commitTitle}`);
+    if (gitInfo.remoteUrl) lines.push(`远程：${gitInfo.remoteUrl}`);
+    if (gitInfo.dirty !== undefined) {
+      lines.push(gitInfo.dirty ? `⚠️ 有 ${gitInfo.dirtyFiles ?? 0} 项未提交改动` : "工作区干净");
+    }
+    if (gitInfo.recentCommits?.length) {
+      lines.push("最近提交：");
+      for (const commit of gitInfo.recentCommits) lines.push(`  ${commit.hash} ${commit.title}`);
+    }
+    return lines.join("\n");
+  })();
 
   return (
     <div className="app">
@@ -284,6 +322,12 @@ export default function App() {
         <span className="brand">观照</span>
         <span className="subtitle">代码辅助阅读</span>
         <ProjectTabs />
+        {rootPath && gitInfo && (
+          <span className="git-status" title={gitTitleLines}>
+            <span className="git-label">{gitLabel}</span>
+            {gitDirty && <span className="git-dirty-dot" aria-hidden="true" />}
+          </span>
+        )}
         {rootPath && (
           <span className="index-status" title={indexTitle}>
             {indexLabel}
@@ -319,6 +363,7 @@ export default function App() {
       {settingsOpen && (
         <SettingsPane onClose={() => setSettingsOpen(false)} returnFocus={settingsButtonRef} />
       )}
+      <DepsTrustDialog />
       <div className="layout" ref={layoutRef}>
         <div className="workbench">
           <div className="workbench-main">

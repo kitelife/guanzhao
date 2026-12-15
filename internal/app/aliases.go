@@ -50,6 +50,8 @@ type (
 	LspServerStatus = model.LspServerStatus
 	InstallResult   = model.InstallResult
 	OpenResult      = model.OpenResult
+	GitRepoInfo     = model.GitRepoInfo
+	GitCommit       = model.GitCommit
 
 	ReadingProjectState = model.ReadingProjectState
 
@@ -72,6 +74,12 @@ type (
 	TerminalConfigPatch = model.TerminalConfigPatch
 	TerminalStatus      = model.TerminalStatus
 	TerminalFrame       = model.TerminalFrame
+
+	DependencyConfig = model.DependencyConfig
+	DependencyView   = model.DependencyView
+	ProjectDepsView  = model.ProjectDepsView
+	DepsTrustRequest = model.DepsTrustRequest
+	DepIndexStats    = model.DepIndexStats
 )
 
 type (

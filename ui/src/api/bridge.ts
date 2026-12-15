@@ -8,6 +8,7 @@
 import type {
   AskRequest,
   ChatStreamEvent,
+  DepsTrustRequest,
   EmbeddingConfigPatch,
   EmbeddingTestInput,
   GuanzhaoAPI,
@@ -26,6 +27,7 @@ import { outlineService } from "../lib/outline";
 const api: GuanzhaoAPI = {
   workspace: {
     open: (dir?: string) => Workspace.open(dir ?? ""),
+    gitInfo: () => Workspace.gitInfo(),
     getTree: (relPath: string) => Workspace.getTree(relPath) as unknown as Promise<FileNode[]>,
     readFile: (relPath: string) => Workspace.readFile(relPath),
     listPaths: (limit: number) => Workspace.listPaths(limit),
@@ -130,6 +132,13 @@ const api: GuanzhaoAPI = {
     rebuildEmbeddings: () => Settings.rebuildEmbeddings(),
     terminalConfig: () => Settings.terminalConfig(),
     saveTerminalConfig: (patch) => Settings.saveTerminalConfig(patch),
+    dependencies: () => Settings.dependencies(),
+    saveDependencies: (list) => Settings.saveDependencies(list),
+    projectDeps: () => Settings.projectDeps(),
+    saveProjectDeps: (list) => Settings.saveProjectDeps(list),
+    trustProjectDeps: (rootPath, trusted) => Settings.trustProjectDeps(rootPath, trusted),
+    depIndexStats: () => Settings.depIndexStats(),
+    rebuildDepIndex: (name) => Settings.rebuildDepIndex(name),
   },
   notes: {
     list: (path?: string) => Notes.list(path ?? ""),
@@ -144,6 +153,12 @@ const api: GuanzhaoAPI = {
 /** App-level events (outside the window.guanzhao contract): menu request to open a project. */
 export const appEvents = {
   openProject: (cb: () => void) => events.projectOpen.on(() => cb()),
+};
+
+/** Dependency-source events: request to confirm a project's .guanzhao/deps.json. */
+export const depsEvents = {
+  onTrustRequest: (cb: (req: DepsTrustRequest) => void) =>
+    events.depsTrust.on((req) => cb(req as unknown as DepsTrustRequest)),
 };
 
 export function installBridge(): void {
