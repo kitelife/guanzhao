@@ -192,7 +192,7 @@ body {
   flex: 1;
 }
 
-/* Project switcher in the middle of the title bar */
+/* Project switcher in the middle of the title bar: blank space stays draggable */
 .project-tabs {
   display: flex;
   align-items: center;
@@ -200,8 +200,8 @@ body {
   gap: 4px;
   min-width: 0;
   margin-left: 6px;
-  --app-region: no-drag;
-  -webkit-app-region: no-drag;
+  --app-region: drag;
+  -webkit-app-region: drag;
 }
 .project-tabs.switching {
   opacity: 0.6;
@@ -227,6 +227,8 @@ body {
   border-radius: 6px;
   background: color-mix(in srgb, var(--bg-row) 55%, transparent);
   scroll-margin-inline: 8px;
+  --app-region: no-drag;
+  -webkit-app-region: no-drag;
 }
 .project-tab:hover {
   background: var(--bg-row);
